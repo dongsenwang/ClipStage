@@ -1,0 +1,179 @@
+// Row identifiers survive sorting, filtering and promotion.
+import AppKit
+import ClipStageStore
+import ImageIO
+
+@MainActor final class HistoryListView: NSScrollView {
+  private let thumbnails: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.countLimit = 80
+    cache.totalCostLimit = 8 * 1024 * 1024
+    return cache
+  }()
+  var changed: () -> Void = {}
+  let table = HistoryTable()
+  var rows = [ClipRow]()
+  var selected: ClipRow? {
+    rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
+  }
+  private lazy var source = NSTableViewDiffableDataSource<Int, String>(tableView: table) {
+    [weak self] table, _, _, id in
+    guard let row = self?.rows.first(where: { $0.id == id }) else { return NSView() }
+    let key = NSUserInterfaceItemIdentifier("history")
+    let cell = table.makeView(withIdentifier: key, owner: nil) as? HistoryCell ?? HistoryCell()
+    if cell.identifier == nil {
+      cell.identifier = key
+      let icon = NSImageView(frame: NSRect(x: 10, y: 13, width: 28, height: 28))
+      cell.addSubview(icon)
+      cell.imageView = icon
+      cell.addSubview(cell.heading)
+      cell.addSubview(cell.note)
+      cell.badge.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: L("已置顶"))?
+        .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+      cell.badge.contentTintColor = Ink.accent
+      cell.addSubview(cell.badge)
+      cell.addTrackingArea(
+        NSTrackingArea(
+          rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+          owner: cell, userInfo: nil))
+      cell.textField = cell.heading
+    }
+    cell.loading?.cancel()
+    cell.imageView?.image = NSImage(
+      systemSymbolName: row.symbol, accessibilityDescription: row.kind)
+    cell.badge.isHidden = !row.pinned
+    cell.needsLayout = true
+    if let path = row.thumbPath, let cache = self?.thumbnails {
+      if let image = cache.object(forKey: path as NSString) {
+        cell.imageView?.image = image
+      } else {
+        cell.loading = Task { [weak cell] in
+          let bitmap = await Task.detached(priority: .utility) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)
+            else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(
+              source, 0,
+              [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 64,
+              ] as CFDictionary)
+          }.value
+          guard !Task.isCancelled, let bitmap, let cell else { return }
+          let image = NSImage(cgImage: bitmap, size: .zero)
+          cache.setObject(image, forKey: path as NSString, cost: bitmap.height * bitmap.bytesPerRow)
+          cell.imageView?.image = image
+        }
+      }
+    }
+    cell.imageView?.contentTintColor =
+      row.kind == "image" ? nil : (row.isLink ? .systemTeal : Ink.accent)
+    let title =
+      row.kind == "files"
+      ? (row.text ?? "").split(separator: "\n").map {
+        URL(fileURLWithPath: String($0)).lastPathComponent
+      }
+      .joined(separator: ", ") : row.shortTitle
+    cell.heading.stringValue = title.isEmpty ? row.title : title
+    cell.note.stringValue = row.detail
+    cell.heading.font = .systemFont(ofSize: 13, weight: .medium)
+    cell.note.textColor = Ink.muted
+    cell.note.font = .systemFont(ofSize: 11.5)
+    cell.setAccessibilityLabel(cell.heading.stringValue + " " + row.detail)
+    cell.chosen = self?.selected?.id == row.id
+    return cell
+  }
+  convenience init() {
+    self.init(frame: .zero)
+    let column = NSTableColumn(identifier: .init("clip"))
+    column.resizingMask = .autoresizingMask
+    table.addTableColumn(column)
+    table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    table.headerView = nil
+    table.rowHeight = 54
+    table.delegate = self
+    table.style = .plain
+    table.selectionHighlightStyle = .none
+    table.setAccessibilityIdentifier("clips.list")
+    table.setAccessibilityLabel(L("剪贴板历史"))
+    table.intercellSpacing = .init(width: 0, height: 2)
+    table.backgroundColor = .clear
+    drawsBackground = false
+    hasVerticalScroller = true
+    documentView = table
+  }
+  func show(_ items: [ClipRow], select id: String? = nil) {
+    let prior = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    rows = items
+    var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+    snapshot.appendSections([0])
+    snapshot.appendItems(items.map(\.id))
+    snapshot.reloadItems(
+      items.compactMap { item in
+        guard let previous = prior[item.id], previous != item else { return nil }
+        return item.id
+      })
+    source.apply(snapshot, animatingDifferences: false)
+    if !items.isEmpty { select(items.firstIndex { $0.id == id } ?? 0) }
+  }
+  func select(_ n: Int) {
+    guard !rows.isEmpty else { return }
+    let i = min(rows.count - 1, max(0, n))
+    table.selectRowIndexes([i], byExtendingSelection: false)
+    table.scrollRowToVisible(i)
+  }
+}
+
+private final class HistoryCell: NSTableCellView {
+  var loading: Task<Void, Never>?
+  let badge = NSImageView()
+  private var hovered = false { didSet { needsDisplay = true } }
+  override func mouseEntered(with event: NSEvent) { hovered = true }
+  override func mouseExited(with event: NSEvent) { hovered = false }
+  var chosen = false { didSet { needsDisplay = true } }
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard chosen || hovered else { return }
+    (chosen ? Ink.selected : NSColor.labelColor.withAlphaComponent(0.06)).setFill()
+    NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 1), xRadius: 8, yRadius: 8).fill()
+    guard chosen else { return }
+    Ink.accent.setFill()
+    NSBezierPath(roundedRect: .init(x: 4, y: 13, width: 3, height: 28), xRadius: 1.5, yRadius: 1.5)
+      .fill()
+  }
+  let heading = caption("")
+  let note = caption("", 11)
+  override func layout() {
+    super.layout()
+    badge.frame = .init(x: bounds.width - 28, y: 29, width: 14, height: 14)
+    heading.frame = .init(
+      x: 50, y: 27, width: max(0, bounds.width - (badge.isHidden ? 64 : 82)), height: 19)
+    note.frame = .init(x: 50, y: 8, width: max(0, bounds.width - 64), height: 17)
+  }
+}
+final class HistoryTable: NSTableView {
+  // Use the initiating event, not global modifier state left by the panel shortcut.
+  private(set) var plainMouseClick = false
+  override func mouseDown(with event: NSEvent) {
+    plainMouseClick =
+      event.type == .leftMouseDown
+      && event.modifierFlags.intersection([.control, .command, .option, .shift]).isEmpty
+    defer { plainMouseClick = false }
+    super.mouseDown(with: event)
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let index = row(at: convert(event.locationInWindow, from: nil))
+    guard index >= 0 else { return nil }
+    selectRowIndexes([index], byExtendingSelection: false)
+    return super.menu(for: event)
+  }
+}
+extension HistoryListView: NSTableViewDelegate {
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    table.enumerateAvailableRowViews { view, index in
+      (view.view(atColumn: 0) as? HistoryCell)?.chosen = index == self.table.selectedRow
+    }
+    changed()
+  }
+}

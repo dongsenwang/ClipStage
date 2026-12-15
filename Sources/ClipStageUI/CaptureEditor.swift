@@ -1,0 +1,293 @@
+// The editor owns a frozen image. No history, pasteboard or export side effect until a user action.
+import AppKit
+import ClipStageKit
+import NaturalLanguage
+import Translation
+import Vision
+
+@MainActor final class CaptureEditor: NSPanel {
+  override var canBecomeKey: Bool { true }
+  let canvas: MarkupCanvas
+  let scroll = NSScrollView()
+  var submit: (CGImage, Bool) -> Void = { _, _ in }
+  var cancel: () -> Void = {}
+  var record: () -> Void = {}
+  var reselect: (() -> Void)? { didSet { refresh() } }
+  lazy var reselectButton = Button("重新选区") { [weak self] in self?.returnToSelection() }
+  lazy var redoButton = tool("arrow.uturn.forward", "重做") { [weak self] in self?.canvas.redoEdit() }
+  let region: CGRect
+  let status = caption("", 12)
+  var tools = [Button]()
+  lazy var undoButton = tool("arrow.uturn.backward", "撤销") { [weak self] in self?.undoStep() }
+  lazy var longButton = Button("滚动长图") { [weak self] in self?.record() }
+  lazy var shareButton = tool("square.and.arrow.up", "分享") { [weak self] in self?.share() }
+  let defaults: UserDefaults
+  init(_ image: CGImage, region: CGRect, allowScroll: Bool, defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    self.region = region
+    canvas = MarkupCanvas(image)
+    let area =
+      NSScreen.screens.first(where: { $0.frame.contains(.init(x: region.midX, y: region.midY)) })?
+      .visibleFrame ?? cursorScreen()?.visibleFrame ?? region
+    let size = NSSize(
+      width: min(area.width, max(800, region.width)),
+      height: min(area.height, max(360, region.height + 96)))
+    super.init(
+      contentRect: .init(origin: .zero, size: size),
+      styleMask: [.nonactivatingPanel, .resizable, .borderless], backing: .buffered, defer: false)
+    isReleasedWhenClosed = false
+    level = .statusBar
+    hidesOnDeactivate = false
+    isMovableByWindowBackground = true
+    minSize = .init(width: 750, height: 260)
+    isOpaque = false
+    backgroundColor = .clear
+    contentView = surface(14)
+    setFrameOrigin(
+      .init(
+        x: max(area.minX, min(area.maxX - size.width, region.midX - size.width / 2)),
+        y: max(area.minY, min(area.maxY - size.height, region.midY - size.height / 2))))
+    guard let root = contentView else { return }
+    hasShadow = true
+    scroll.contentView = CenteredClip(frame: scroll.contentView.frame)
+    scroll.documentView = canvas
+    canvas.wantsLayer = true
+    canvas.layer?.shadowOpacity = 0.2
+    canvas.layer?.shadowRadius = 4
+    scroll.allowsMagnification = true
+    scroll.hasVerticalScroller = true
+    scroll.hasHorizontalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.minMagnification = 0.02
+    scroll.maxMagnification = 8
+    scroll.backgroundColor = .underPageBackgroundColor
+    let labels = ["矩形", "椭圆", "表情", "箭头", "画笔", "马赛克", "文字"]
+    let icons = [
+      "rectangle", "circle", "face.smiling", "arrow.up.right", "pencil", "checkerboard.rectangle",
+      "textformat",
+    ]
+    for mode in MarkupCanvas.Mode.allCases {
+      let i = mode.rawValue
+      tools.append(tool(icons[i], labels[i]) { [weak self] in self?.select(mode) })
+    }
+    let color = NSColorWell()
+    color.color = canvas.ink
+    color.colorWellStyle = .minimal
+    color.isBordered = false
+    color.target = self
+    color.action = #selector(tint)
+    color.setAccessibilityLabel(L("标注颜色"))
+    color.setAccessibilityIdentifier("markup.color")
+    color.heightAnchor.constraint(equalToConstant: 24).isActive = true
+    color.widthAnchor.constraint(equalToConstant: 24).isActive = true
+    let save = tool("square.and.arrow.down", "另存为") { [weak self] in self?.save() }
+    let pin = tool("pin", "钉为对比层") { [weak self] in self?.accept(true) }
+    let recognize = tool("text.viewfinder", "提取文字") { [weak self] in self?.recognize(false) }
+    let translate = tool("character.bubble", "翻译") { [weak self] in self?.recognize(true) }
+    let confirm = Button("完成") { [weak self] in self?.accept(false) }
+    confirm.primaryStyle()
+    let cancelButton = tool("xmark", "取消") { [weak self] in self?.cancel() }
+    longButton.isHidden = !allowScroll
+    longButton.image = NSImage(
+      systemSymbolName: "arrow.up.and.down.square", accessibilityDescription: L("滚动长图"))
+    longButton.imagePosition = .imageLeading
+    let bar = stack(
+      tools + [
+        color, undoButton, redoButton, flexibleGap(), toolbarDivider(), recognize, translate,
+        longButton, flexibleGap(), toolbarDivider(), save, pin, shareButton,
+        cancelButton, confirm,
+      ])
+    bar.spacing = 3
+    bar.heightAnchor.constraint(equalToConstant: 46).isActive = true
+    let zoom = stack([
+      reselectButton, status, NSView(),
+      tool("minus.magnifyingglass", "缩小") { [weak self] in self?.zoom(0.8) },
+      Button("100%") { [weak self] in self?.scroll.magnification = 1 },
+      tool("plus.magnifyingglass", "放大") { [weak self] in self?.zoom(1.25) },
+      Button("适应窗口") { [weak self] in self?.fit() },
+    ])
+    zoom.heightAnchor.constraint(equalToConstant: 36).isActive = true
+    let layout = stack([bar, scroll, zoom], vertical: true)
+    layout.spacing = 0
+    layout.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(layout)
+    NSLayoutConstraint.activate(
+      [
+        layout.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+        layout.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+        layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+        layout.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+      ] + layout.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: layout.widthAnchor) })
+    canvas.modified = { [weak self] in self?.refresh() }
+    select(.box)
+    refresh()
+    root.layoutSubtreeIfNeeded()
+    fit()
+  }
+  func refresh() {
+    reselectButton.isHidden = reselect == nil
+    reselectButton.isEnabled = canvas.edits.isEmpty
+    reselectButton.toolTip = L("撤销所有标注后可重新选区")
+    undoButton.isEnabled = canvas.canUndo || reselect != nil
+    undoButton.toolTip = L(canvas.canUndo ? "撤销" : "重新选区") + "  ⌘Z"
+    redoButton.isEnabled = canvas.canRedo
+    redoButton.toolTip = L("重做") + "  ⇧⌘Z"
+    longButton.isEnabled = canvas.edits.isEmpty
+    longButton.toolTip = L("标注前启动滚动长图")
+    status.stringValue =
+      "\(canvas.original.width) × \(canvas.original.height) px    ·    "
+      + L(canvas.edits.isEmpty ? "拖动标注 · Esc 取消" : "⌘Z 撤销 · ↩ 完成")
+  }
+  func fit() {
+    let size = scroll.contentSize
+    scroll.magnification = max(
+      0.02, min(1, (size.width - 16) / canvas.frame.width, (size.height - 16) / canvas.frame.height)
+    )
+    let clip = scroll.contentView
+    clip.scroll(to: clip.constrainBoundsRect(clip.bounds).origin)
+    scroll.reflectScrolledClipView(clip)
+  }
+  func zoom(_ factor: CGFloat) {
+    scroll.magnification = min(8, max(0.02, scroll.magnification * factor))
+  }
+  func select(_ mode: MarkupCanvas.Mode) {
+    canvas.mode = mode
+    for (i, b) in tools.enumerated() {
+      b.contentTintColor = i == mode.rawValue ? .controlAccentColor : .labelColor
+      b.accentOpacity = i == mode.rawValue ? 0.22 : 0
+      b.state = i == mode.rawValue ? .on : .off
+    }
+  }
+  @objc func tint(_ well: NSColorWell) { canvas.ink = well.color }
+  private func returnToSelection() {
+    guard canvas.edits.isEmpty, attachedSheet == nil else { return }
+    reselect?()
+  }
+  private func undoStep() {
+    if canvas.canUndo { canvas.undoEdit() } else { returnToSelection() }
+  }
+  private func handleUndo(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, attachedSheet == nil,
+      event.charactersIgnoringModifiers?.lowercased() == "z"
+        || (event.charactersIgnoringModifiers?.isEmpty == true && event.keyCode == 6)
+    else { return false }
+    let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    if flags == [.command, .shift] {
+      canvas.redoEdit()
+      return true
+    }
+    if flags == .command {
+      if !event.isARepeat || canvas.canUndo { undoStep() }
+      return true
+    }
+    return false
+  }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    handleUndo(event) || super.performKeyEquivalent(with: event)
+  }
+  override func sendEvent(_ event: NSEvent) {
+    if handleUndo(event) { return }
+    guard attachedSheet == nil else {
+      super.sendEvent(event)
+      return
+    }
+    if event.type == .keyDown {
+      switch event.keyCode {
+      case 53:
+        cancel()
+        return
+      case 36, 76:
+        accept(false)
+        return
+      case 1 where event.modifierFlags.contains(.command):
+        save()
+        return
+      default: break
+      }
+    }
+    super.sendEvent(event)
+  }
+  func accept(_ pin: Bool) {
+    do { submit(try canvas.flattened(), pin) } catch { report(error) }
+  }
+  func save() {
+    let picker = NSSavePanel()
+    picker.allowedContentTypes = [.png]
+    picker.nameFieldStringValue = "ClipStage.png"
+    picker.beginSheetModal(for: self) { [weak self] response in
+      guard response == .OK, let url = picker.url, let self else { return }
+      do {
+        let data = try ClipPayload.image(canvas.flattened()).assets[0].1
+        try data.write(to: url, options: .atomic)
+        status.stringValue = L("已保存")
+      } catch { report(error) }
+    }
+  }
+  func share() {
+    do {
+      let image = NSImage(cgImage: try canvas.flattened(), size: .zero)
+      NSSharingServicePicker(items: [image]).show(
+        relativeTo: shareButton.bounds, of: shareButton, preferredEdge: .minY)
+    } catch { report(error) }
+  }
+  private var recognition: Task<Void, Never>?
+  private var activeRequest: VNRecognizeTextRequest?
+  func stopWork() {
+    activeRequest?.cancel()
+    recognition?.cancel()
+  }
+  func recognize(_ translate: Bool) {
+    guard recognition == nil else { return }
+    status.stringValue = L("正在识别…")
+    recognition = Task {
+      defer {
+        activeRequest = nil
+        recognition = nil
+        refresh()
+      }
+      do {
+        let image = try canvas.flattened()
+        let request = VNRecognizeTextRequest()
+        request.recognitionLanguages = CaptureLanguages.recognition(defaults)
+        activeRequest = request
+        let source = try await Task.detached(priority: .userInitiated) {
+          try VNImageRequestHandler(cgImage: image).perform([request])
+          return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
+            separator: "\n")
+        }.value
+        guard isVisible else { return }
+        var result = source
+        if translate && !source.isEmpty {
+          if #available(macOS 26.0, *) {
+            let language = NLLanguageRecognizer.dominantLanguage(for: source)?.rawValue ?? "en"
+            let target = CaptureLanguages.target(defaults, source: language)
+            if target != language {
+              let session = TranslationSession(
+                installedSource: .init(identifier: language),
+                target: .init(identifier: target))
+              result = try await session.translate(source).targetText
+            }
+          } else {
+            result = L("翻译需要 macOS 26 和已安装的语言包") + "\n\n" + source
+          }
+        }
+        guard isVisible else { return }
+        let alert = NSAlert()
+        alert.messageText = L(translate ? "翻译" : "提取文字")
+        let area = NSTextView.scrollableTextView()
+        area.frame.size = .init(width: 380, height: 220)
+        let field = area.documentView as? NSTextView
+        field?.string = result.isEmpty ? L("未识别到文字") : result
+        field?.isEditable = false
+        alert.accessoryView = area
+        alert.addButton(withTitle: L("完成"))
+        if !source.isEmpty { alert.addButton(withTitle: L("复制")) }
+        alert.beginSheetModal(for: self) { response in
+          if response == .alertSecondButtonReturn {
+            PasteboardWriter.write([("public.utf8-plain-text", Data(result.utf8))])
+          }
+        }
+      } catch { if isVisible { report(error) } }
+    }
+  }
+}

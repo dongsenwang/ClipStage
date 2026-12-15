@@ -1,0 +1,387 @@
+// Nonactivating history panel remembers the destination before taking keyboard focus.
+import AppKit
+import ClipStageCore
+import ClipStageKit
+import ClipStageStore
+
+@MainActor package final class MainPanel: NSPanel, NSSearchFieldDelegate {
+  package override var canBecomeKey: Bool { true }
+  let store: Store
+  let poller: PasteboardPoller
+  let defaults: UserDefaults
+  let search = NSSearchField()
+  let list = HistoryListView()
+  let filters = NSSegmentedControl(
+    labels: ["全部", "文本", "图片", "文件", "链接"].map(L), trackingMode: .selectOne, target: nil,
+    action: nil)
+  package var longCapture: () -> Void = {}
+  package var capture: (Bool) -> Void = { _ in }
+  package var pair: (ClipRow, ClipRow) -> Void = { _, _ in }
+  lazy var workspace = Workspace(self)
+  var records = Button("记录", {})
+  var targetApp: NSRunningApplication?
+  private var openingTime: TimeInterval?
+  private var openingID = UUID()
+  var busy = false
+  lazy var hoverDetail = HoverDetail(self)
+  var mini: MiniPanel?
+  var staysAbove = false
+  var regularSize = NSSize.zero
+  var regularMinimum = NSSize.zero
+  var regularMaximum = NSSize.zero
+  var rows = [ClipRow]()
+  package var viewer: (ClipRow) -> Void = { _ in }
+  package var stage: (ClipRow) -> Void = { _ in }
+  package var settings: () -> Void = {}
+  package var prepare: () -> Void = {}
+  package var maintain: () -> Void = {}
+  package var limit = 20
+  package var days = 3
+  package init(store: Store, poller: PasteboardPoller, defaults: UserDefaults) {
+    self.defaults = defaults
+    self.store = store
+    self.poller = poller
+    super.init(
+      contentRect: .init(x: 0, y: 0, width: 880, height: 560),
+      styleMask: [.nonactivatingPanel, .resizable, .closable, .fullSizeContentView],
+      backing: .buffered,
+      defer: false)
+    minSize = .init(width: 760, height: 440)
+    hasShadow = true
+    isReleasedWhenClosed = false
+    level = .floating
+    collectionBehavior = [.stationary, .moveToActiveSpace, .fullScreenAuxiliary]
+    isFloatingPanel = true
+    hidesOnDeactivate = false
+    isMovableByWindowBackground = true
+    backgroundColor = .clear
+    isOpaque = false
+    // The preview needs an opaque surface. Vibrancy can erase secondary labels in dark appearance.
+    let base = HistorySurface(frame: .zero)
+    base.wantsLayer = true
+    base.layer?.cornerRadius = 14
+    base.layer?.cornerCurve = .continuous
+    base.layer?.masksToBounds = true
+    contentView = base
+    search.delegate = self
+    search.placeholderString = L("搜索历史") + "  ⌘F"
+    filters.selectedSegment = 0
+    filters.target = self
+    filters.action = #selector(filter)
+    hoverDetail.track(list.table)
+    list.table.target = self
+    list.table.action = #selector(clickHistory(_:))
+    list.table.doubleAction = #selector(doubleClickHistory(_:))
+    let menu = NSMenu()
+    for (title, action) in [
+      ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
+      ("置顶或取消", #selector(pin)), ("删除", #selector(demote)),
+    ] {
+      menu.addItem(withTitle: L(title), action: action, keyEquivalent: "").target = self
+    }
+    list.table.menu = menu
+    records.run = { [weak self] in self?.showRecords() }
+    guard let root = contentView else { return }
+    workspace.frame = root.bounds
+    workspace.autoresizingMask = [.width, .height]
+    root.addSubview(workspace)
+    list.changed = { [weak self] in self?.workspace.update() }
+  }
+  // AppKit also changes selection during search, reload and keyboard navigation.
+  // Only a click on a real row may commit a paste.
+  @objc private func clickHistory(_ table: NSTableView) {
+    guard defaults.bool(forKey: "singleClickPaste"), list.table.plainMouseClick else { return }
+    commitClick(table)
+  }
+  @objc private func doubleClickHistory(_ table: NSTableView) {
+    commitClick(table)
+  }
+  private func commitClick(_ table: NSTableView) {
+    guard isVisible, attachedSheet == nil, workspace.first == nil,
+      table.clickedRow >= 0, table.clickedRow == table.selectedRow
+    else { return }
+    paste()
+  }
+
+  func copyOnly() {
+    guard let row = list.selected else { return }
+    do {
+      guard PasteboardWriter.write(try store.assets(for: row.id), to: poller.board) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      close()
+    } catch { report(error) }
+  }
+  package func compareFromStage(_ row: ClipRow) {
+    if mini != nil { toggleMini() }
+    if !isVisible { toggle() }
+    workspace.startPair(row)
+  }
+  package func toggle() {
+    if isVisible {
+      if attachedSheet == nil { close() }
+      return
+    }
+    targetApp = Paster.captureTarget()
+    workspace.first = nil
+    poller.isPanelOpen = true
+    search.stringValue = ""
+    filters.selectedSegment = 0
+    poller.poll(source: targetApp?.bundleIdentifier)
+    prepare()
+    reload()
+    place(self)
+    alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
+    openingID = UUID()
+    openingTime = ProcessInfo.processInfo.systemUptime
+    makeKeyAndOrderFront(nil)
+    if !isKeyWindow { makeKey() }
+    makeFirstResponder(search)
+    poller.restart()
+    NSAnimationContext.runAnimationGroup {
+      $0.duration = 0.12
+      animator().alphaValue = 1
+    }
+  }
+  package override func resignKey() {
+    super.resignKey()
+    guard !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
+      isVisible, poller.isPanelOpen
+    else { return }
+    // A nonactivating panel can temporarily resign while the field editor is being installed.
+    // Defer dismissal until AppKit has completed focus transfer; never follow an app switch.
+    let ticket = openingID
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !(NSApp.keyWindow is StageWindow), openingID == ticket, !staysAbove,
+        mini == nil, !isKeyWindow, isVisible, !busy, attachedSheet == nil
+      else {
+        return
+      }
+      if let opened = openingTime, ProcessInfo.processInfo.systemUptime - opened < 0.3,
+        NSEvent.pressedMouseButtons == 0, NSApp.keyWindow == nil,
+        let targetApp, Paster.captureTarget()?.processIdentifier == targetApp.processIdentifier
+      {
+        openingTime = nil
+        makeKey()
+        if isKeyWindow {
+          makeFirstResponder(search)
+          return
+        }
+      }
+      close()
+    }
+  }
+  package override func close() {
+    hoverDetail.dismiss()
+    openingID = UUID()
+    openingTime = nil
+    poller.isPanelOpen = false
+    poller.restart()
+    orderOut(nil)
+    if mini != nil { toggleMini() }
+    // Keep the shell for instant reopen, never retain a hidden page of clipboard content.
+    workspace.first = nil
+    rows.removeAll()
+    list.show([])
+    workspace.files.clear()
+    workspace.photo.image = nil
+    workspace.text.string = ""
+    search.stringValue = ""
+  }
+  package func reload(ifChanged: Bool = false) {
+    do {
+      let fresh = try store.activeClips(limit: limit)
+      records.title = String(format: L("记录 %d 条 · %d 天后清理"), try store.recordCount(), days)
+      if ifChanged && rows == fresh { return }
+      rows = fresh
+      filter()
+    } catch { report(error) }
+  }
+  package func controlTextDidChange(_ obj: Notification) { filter() }
+  @objc func filter() {
+    hoverDetail.dismiss()
+    let scope = HistoryScope(rawValue: filters.selectedSegment) ?? .all
+    let query = search.stringValue
+    let result = rows.filter {
+      scope.matches(kind: $0.kind, title: $0.title, text: $0.text, query: query)
+    }
+    list.show(result, select: result.max { $0.lastCopiedAt < $1.lastCopiedAt }?.id)
+    workspace.update()
+  }
+  package override func sendEvent(_ event: NSEvent) {
+    if [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown].contains(event.type) {
+      let escape = event.type == .keyDown && event.keyCode == 53 && hoverDetail.detail != nil
+      hoverDetail.dismiss()
+      if escape { return }
+    }
+    if event.type == .keyDown {
+      if (firstResponder as? NSTextView)?.hasMarkedText() == true {
+        super.sendEvent(event)
+        return
+      }
+      let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      if modifiers == [.command, .shift] {
+        if event.keyCode == 35 {
+          toggleAbove()
+          return
+        }
+        if event.keyCode == 37 {
+          longCapture()
+          return
+        }
+        if event.keyCode == 8 {
+          workspace.choose()
+          return
+        }
+        if event.keyCode == 7 {
+          workspace.exchange()
+          return
+        }
+      }
+      if modifiers == .command {
+        switch event.keyCode {
+        case 3:
+          if mini != nil { toggleMini() }
+          makeFirstResponder(search)
+          search.selectText(nil)
+          return
+        case 31:
+          openViewer()
+          return
+        case 46:
+          toggleMini()
+          return
+        case 35:
+          pin()
+          return
+        case 51:
+          demote()
+          return
+        case 40:
+          clear()
+          return
+        case 43:
+          preferences()
+          return
+        default: break
+        }
+      }
+      guard modifiers.isEmpty || (modifiers == .option && [36, 76].contains(event.keyCode)) else {
+        super.sendEvent(event)
+        return
+      }
+      switch event.keyCode {
+      case 125, 126:
+        list.select(list.table.selectedRow + (event.keyCode == 125 ? 1 : -1))
+        return
+      case 36, 76:
+        if event.modifierFlags.contains(.option) {
+          openStage()
+        } else if workspace.first != nil {
+          workspace.choose()
+        } else {
+          paste()
+        }
+        return
+      case 53:
+        if workspace.first != nil {
+          workspace.first = nil
+          workspace.update()
+          return
+        }
+        if search.stringValue.isEmpty {
+          close()
+        } else {
+          search.stringValue = ""
+          filter()
+        }
+        return
+      default: break
+      }
+    }
+    super.sendEvent(event)
+  }
+  var current: ClipRow? {
+    list.selected
+  }
+  func preferences() {
+    close()
+    settings()
+  }
+  @objc func pin() {
+    if let row = current {
+      mutate { try store.setPinned(row.id, !row.pinned) }
+      if let index = list.rows.firstIndex(where: { $0.id == row.id }) { list.select(index) }
+    }
+  }
+  @objc func demote() {
+    if let row = current {
+      mutate { try store.demoteToRecord(row.id) }
+      workspace.count.stringValue = L("已移入记录")
+    }
+  }
+  @objc func openStage() {
+    if let row = current {
+      if !staysAbove && mini == nil { close() }
+      stage(row)
+    }
+  }
+  func clear() {
+    busy = true
+    defer { busy = false }
+    if confirm(L("将未置顶历史移入记录？")) { mutate { try store.clearActive() } }
+  }
+  func mutate(_ operation: () throws -> Void) {
+    do {
+      try operation()
+      maintain()
+      reload()
+    } catch { report(error) }
+  }
+  @objc package func paste() {
+    guard let row = list.selected else { return }
+    do {
+      guard PasteboardWriter.write(try store.assets(for: row.id), to: poller.board) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      #if !STORE_BUILD
+        let generation = poller.board.changeCount
+        let target = targetApp
+      #endif
+      close()
+      #if STORE_BUILD
+        if poller.board.name == .general { targetApp?.activate() }
+      #endif
+      #if !STORE_BUILD
+        guard poller.board.name == .general else { return }
+        Task {
+          if await !Paster.paste(into: target, generation: generation),
+            NSPasteboard.general.changeCount == generation
+          {
+            let alert = NSAlert()
+            alert.messageText = L("已复制，请按 ⌘V")
+            alert.addButton(withTitle: L("好"))
+            if !Perm.accessibility.isGranted {
+              alert.informativeText = L("授权辅助功能后可自动粘贴")
+              alert.addButton(withTitle: L("去授权"))
+            }
+            if alert.runModal() == .alertSecondButtonReturn {
+              NSWorkspace.shared.open(Perm.accessibility.settingsURL)
+            }
+          }
+        }
+      #endif
+    } catch { report(error) }
+  }
+}
+
+private final class HistorySurface: NSView {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    layer?.borderWidth = 1
+    layer?.borderColor =
+      (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08))
+      .cgColor
+  }
+}

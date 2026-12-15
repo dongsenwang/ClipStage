@@ -1,0 +1,494 @@
+// Drive the actual panel on a private pasteboard and temporary repository only.
+import AppKit
+import ClipStageKit
+import ClipStageStore
+import PDFKit
+import QuickLookUI
+
+extension MainPanel {
+  // Drive AppKit's row action, including hit testing and tracking through mouse-up.
+  package func clickTestRow(_ index: Int, count: Int = 1) throws {
+    guard poller.board.name != .general, list.rows.indices.contains(index) else {
+      throw CocoaError(.fileReadNoPermission)
+    }
+    contentView?.layoutSubtreeIfNeeded()
+    let table = list.table
+    let row = table.rect(ofRow: index)
+    let point = table.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+    func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+      guard
+        let event = NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+          context: nil, eventNumber: 1, clickCount: count, pressure: 1)
+      else { throw CocoaError(.fileReadUnknown) }
+      return event
+    }
+    let down = try mouse(.leftMouseDown)
+    NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
+    table.mouseDown(with: down)
+  }
+
+  func verifyClickPreference() throws {
+    let key = "singleClickPaste"
+    let saved = defaults.object(forKey: key)
+    defer { defaults.set(saved, forKey: key) }
+    let generation = poller.board.changeCount
+    let expected = list.rows[1]
+    defaults.set(false, forKey: key)
+    try clickTestRow(1)
+    guard isVisible, list.selected?.id == expected.id, poller.board.changeCount == generation else {
+      print("FAIL preview click")
+      throw CocoaError(.fileReadUnknown)
+    }
+    defaults.set(true, forKey: key)
+    filter()
+    list.select(1)
+    workspace.startPair(list.rows[0])
+    try clickTestRow(1)
+    guard isVisible, poller.board.changeCount == generation else {
+      print("FAIL compare or automatic selection triggered paste")
+      throw CocoaError(.fileReadUnknown)
+    }
+    workspace.first = nil
+    filter()
+    try clickTestRow(1)
+    guard !isVisible, poller.board.string(forType: .string) == expected.text else {
+      print("FAIL single click second row")
+      throw CocoaError(.fileReadUnknown)
+    }
+    defaults.set(false, forKey: key)
+    let afterSingle = poller.board.changeCount
+    toggle()
+    try clickTestRow(1, count: 2)
+    guard !isVisible, poller.board.changeCount != afterSingle,
+      poller.board.string(forType: .string) == expected.text
+    else {
+      print("FAIL double click")
+      throw CocoaError(.fileReadUnknown)
+    }
+    toggle()
+    print("PASS single-click off/on, comparison, keyboard-style selection, reload and double-click")
+  }
+
+  package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
+    guard poller.board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
+    try store.reset()
+    toggle()
+    try render(self, "empty")
+    poller.pausedByUser = true
+    workspace.update()
+    try render(self, "paused")
+    poller.pausedByUser = false
+    guard
+      let cg = CGContext(
+        data: nil, width: 4096, height: 2160, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw CocoaError(.fileReadUnknown) }
+    cg.setFillColor(NSColor.systemIndigo.cgColor)
+    cg.fill(.init(x: 0, y: 0, width: 4096, height: 2160))
+    cg.setFillColor(NSColor.white.cgColor)
+    cg.fill(.init(x: 512, y: 320, width: 1450, height: 1520))
+    cg.setFillColor(NSColor.systemMint.cgColor)
+    cg.fill(.init(x: 2100, y: 320, width: 1450, height: 1520))
+    guard let image = cg.makeImage() else { throw CocoaError(.fileReadUnknown) }
+    _ = try ClipPayload.image(image).save(store, source: "app.ClipStage")
+    reload()
+    try render(self, "image")
+    guard workspace.photo.image != nil else { throw CocoaError(.fileReadUnknown) }
+    let centerPoint = NSPoint(x: workspace.photo.frame.midX, y: workspace.photo.frame.midY)
+    guard
+      workspace.hitTest(workspace.convert(centerPoint, to: workspace.superview)) === workspace.photo
+    else {
+      print("FAIL photo hit test")
+      throw CocoaError(.fileReadUnknown)
+    }
+    defaults.set("ja-JP", forKey: "ocrLanguage")
+    defaults.set("fr", forKey: "translationTarget")
+    guard CaptureLanguages.recognition(defaults) == ["ja-JP"],
+      CaptureLanguages.target(defaults, source: "en") == "fr"
+    else { throw CocoaError(.fileReadUnknown) }
+    defaults.removeObject(forKey: "ocrLanguage")
+    defaults.removeObject(forKey: "translationTarget")
+    print("PASS OCR and translation setting routes")
+    let originalFrame = frame
+    workspace.above.run()
+    guard staysAbove else { throw CocoaError(.fileReadUnknown) }
+    workspace.mini.run()
+    guard let compact = mini, frame.width == 284, compact.preview.image != nil else {
+      print("FAIL mini bounds", frame.size, mini?.preview.image != nil)
+      throw CocoaError(.fileReadUnknown)
+    }
+    try render(self, "mini-image")
+    guard let photo = current else { throw CocoaError(.fileReadUnknown) }
+    hoverDetail.present(photo)
+    guard let photoDetail = hoverDetail.detail, photoDetail.isVisible,
+      (hoverDetail.body?.documentView as? NSImageView)?.image?.size.width == 4096
+    else { throw CocoaError(.fileReadUnknown) }
+    try render(photoDetail, "hover-image")
+    hoverDetail.dismiss()
+    let originalViewer = viewer
+    let viewers = Stages(store: store, defaults: defaults)
+    viewers.board = poller.board
+    viewer = { row in viewers.show(row, viewer: true) }
+    compact.preview.run()
+    toggleMini()
+    workspace.viewer.run()
+    guard viewers.count == 2, viewers.windows[0].frame != viewers.windows[1].frame,
+      viewers.windows[0].scroll.documentView is NSImageView, isVisible,
+      frame.size == originalFrame.size
+    else { throw CocoaError(.fileReadUnknown) }
+    let layer = viewers.windows[1]
+    try render(layer, "image-viewer")
+    layer.topButton.performClick(nil)
+    guard layer.level == .normal, layer.isVisible, viewers.windows[0].isFloatingPanel else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    layer.topButton.performClick(nil)
+    let initialScale = layer.scroll.magnification
+    layer.setContentSize(.init(width: 470, height: 330))
+    layer.contentView?.layoutSubtreeIfNeeded()
+    let reduced = layer.scroll.magnification
+    guard reduced < initialScale else {
+      print("FAIL resize", initialScale, reduced)
+      throw CocoaError(.fileReadUnknown)
+    }
+    try render(layer, "image-resized")
+    layer.scroll.magnification = reduced * 2
+    layer.setContentSize(.init(width: 860, height: 560))
+    layer.contentView?.layoutSubtreeIfNeeded()
+    guard abs(layer.scroll.magnification - initialScale * 2) < 0.02 else {
+      print("FAIL relative zoom")
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS image fits resize and preserves manual magnification")
+    viewers.closeAll()
+    toggleAbove()
+    viewer = originalViewer
+    print("PASS pinned history, thumbnail, restore and independent image windows")
+    let editor = CaptureEditor(
+      image, region: .init(x: 0, y: 0, width: 900, height: 440), allowScroll: true)
+    var reselected = false
+    editor.reselect = { reselected = true }
+    editor.orderFrontRegardless()
+    try render(editor, "editor")
+    guard SettingsWindow.keyLabel(49, " ") == "Space", SettingsWindow.keyLabel(122, nil) == "F1",
+      SettingsWindow.keyLabel(123, nil) == "←"
+    else { throw CocoaError(.fileReadUnknown) }
+    for i in 0..<72 { viewers.saveFrame([0, 0, 0.5, 0.5], key: "stage.synthetic-\(i).0") }
+    guard defaults.stringArray(forKey: "recentStageFrames")?.count == 64,
+      defaults.object(forKey: "stage.synthetic-0.0") == nil
+    else { throw CocoaError(.fileReadUnknown) }
+    guard
+      let down = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: .init(x: 100, y: 110), modifierFlags: [], timestamp: 0,
+        windowNumber: editor.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+      let up = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: .init(x: 100, y: 110), modifierFlags: [], timestamp: 0,
+        windowNumber: editor.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+    else { throw CocoaError(.fileReadUnknown) }
+    for mode in [MarkupCanvas.Mode.box, .oval, .arrow, .pen, .mosaic] {
+      editor.canvas.mode = mode
+      editor.canvas.mouseDown(with: down)
+      editor.canvas.mouseUp(with: up)
+      guard editor.canvas.edits.isEmpty else { throw CocoaError(.fileReadUnknown) }
+    }
+    guard
+      let p3 = CGContext(
+        data: nil, width: 120, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.displayP3)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+    else { throw CocoaError(.fileReadUnknown) }
+    let canvas = MarkupCanvas(p3)
+    canvas.edits = [
+      .init(
+        mode: .box, points: [.init(x: 10, y: 12), .init(x: 91, y: 63)], color: .systemRed, weight: 3
+      )
+    ]
+    guard try canvas.flattened().colorSpace?.name == CGColorSpace.displayP3 else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    var samplesTaken = 0
+    var committed = false
+    let hud = ScrollRecorder(rect: frame) {
+      samplesTaken += 1
+      return p3
+    }
+    hud.complete = { committed = $0 != nil }
+    hud.start()
+    hud.requestStop()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.22))
+    guard samplesTaken == 1 && committed else {
+      hud.abort()
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS special keys, frame cap, no-op markup, P3 and stop without resampling")
+    editor.canvas.edits = [
+      .init(
+        mode: .arrow, points: [.init(x: 840, y: 940), .init(x: 2500, y: 1420)], color: .systemRed,
+        weight: 18)
+    ]
+    editor.refresh()
+    try render(editor, "editor-marked")
+    let annotated = try editor.canvas.flattened()
+    guard annotated.width == image.width, annotated.height == image.height else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    func undoKey(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+      guard
+        let event = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+          windowNumber: editor.windowNumber, context: nil, characters: "z",
+          charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)
+      else { throw CocoaError(.fileReadUnknown) }
+      return event
+    }
+    editor.sendEvent(try undoKey(.command))
+    guard editor.canvas.edits.isEmpty, editor.redoButton.isEnabled, !reselected else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    guard try editor.performKeyEquivalent(with: undoKey([.command, .shift])),
+      editor.canvas.edits.count == 1
+    else { throw CocoaError(.fileReadUnknown) }
+    editor.undoButton.performClick(nil)
+    guard editor.canvas.edits.isEmpty, editor.reselectButton.isEnabled else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    editor.sendEvent(try undoKey(.command))
+    guard reselected else { throw CocoaError(.fileReadUnknown) }
+    print("PASS keyboard undo, redo, toolbar undo and reselect")
+    editor.orderOut(nil)
+    print("PASS 4096px editor, original dimensions, undo")
+    try store.reset()
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fixtures = ["Brief.pdf", "Notes.txt", "Missing.pdf"].map {
+      folder.appendingPathComponent($0)
+    }
+    let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 540, height: 360))
+    page.backgroundColor = .white
+    page.textContainerInset = .init(width: 28, height: 28)
+    let title = NSMutableAttributedString(
+      string: "ClipStage   /   Design brief\n\n",
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 26, weight: .bold), .foregroundColor: NSColor.systemIndigo,
+      ])
+    title.append(
+      NSAttributedString(
+        string:
+          "01     Preview the original document.\n\n02     Compare two versions side by side.\n\n03     Copy the selected file.",
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.black,
+        ]))
+    page.textStorage?.setAttributedString(title)
+    var media = page.bounds
+    guard let pdf = CGContext(fixtures[0] as CFURL, mediaBox: &media, nil) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    pdf.beginPDFPage(nil)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+    title.draw(in: media.insetBy(dx: 34, dy: 40))
+    NSGraphicsContext.restoreGraphicsState()
+    pdf.endPDFPage()
+    pdf.closePDF()
+    guard PDFDocument(url: fixtures[0])?.string?.contains("Design brief") == true else {
+      print("FAIL pdf fixture")
+      throw CocoaError(.fileReadUnknown)
+    }
+    try "ClipStage sample notes".write(to: fixtures[1], atomically: true, encoding: .utf8)
+    let samples = [
+      ("Terminal", "swift build -c release --product ClipStage"),
+      ("Safari", "https://developer.apple.com/design/human-interface-guidelines/"),
+      ("Finder", fixtures.map(\.path).joined(separator: "\n")),
+      (
+        "Notes",
+        String(repeating: "Release notes  ·  Layout and keyboard navigation\n\n", count: 80)
+      ),
+      (
+        "TextEdit",
+        "ClipStage  /  0.1.0\n\n⌥⌘V    History\n⌥⌘S    Capture area\n\nHistory                20 items\nRetention              3 days"
+      ),
+      (
+        "Notes",
+        "ClipStage  /  0.2.0\n\n⌥⌘V    History\n⌥⌘S    Capture area\n⌥⌘W   Capture window\n\nHistory                40 items\nRetention              7 days"
+      ),
+    ]
+    for (source, value) in samples {
+      let files = source == "Finder"
+      let assets: [(String, Data)] =
+        files
+        ? value.split(separator: "\n").enumerated().map {
+          (
+            $0.offset == 0 ? "public.file-url" : "\($0.offset):public.file-url",
+            Data(URL(fileURLWithPath: String($0.element)).absoluteString.utf8)
+          )
+        } : [("public.utf8-plain-text", Data(value.utf8))]
+      _ = try ClipPayload(kind: files ? "files" : "text", text: value, assets: assets).save(
+        store, source: "com.apple." + source)
+    }
+    reload()
+    try verifyClickPreference()
+    try render(self, "history")
+    appearance = NSAppearance(named: .aqua)
+    try render(self, "history-light")
+    appearance = nil
+    if let last = rows.last {
+      try store.demoteToRecord(last.id)
+      showRecords()
+      if let sheet = attachedSheet {
+        try render(sheet, "records")
+        endSheet(sheet)
+      }
+      reload()
+    }
+    guard search.currentEditor() != nil else {
+      print("FAIL no search focus")
+      throw CocoaError(.fileReadUnknown)
+    }
+    list.select(3)
+    func awaitPreview(_ files: FilePreview, _ type: AnyClass) throws {
+      let deadline = Date().addingTimeInterval(2)
+      while files.document == nil && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      }
+      guard files.document?.isKind(of: type) == true else {
+        print("FAIL file content", files.index, files.current?.lastPathComponent ?? "-")
+        throw CocoaError(.fileReadUnknown)
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
+    try awaitPreview(workspace.files, PDFView.self)
+    guard (workspace.files.document as? PDFView)?.document?.string?.contains("Design brief") == true
+    else { throw CocoaError(.fileReadUnknown) }
+    try render(self, "files")
+    let savedSelection = current?.id
+    let generation = poller.board.changeCount
+    let hoverPoint = list.table.rect(ofRow: 2)
+    guard
+      let move = NSEvent.mouseEvent(
+        with: .mouseMoved,
+        location: list.table.convert(.init(x: hoverPoint.midX, y: hoverPoint.midY), to: nil),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+    else { throw CocoaError(.fileReadUnknown) }
+    hoverDetail.mouseMoved(with: move)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+    guard let detail = hoverDetail.detail, let scroll = hoverDetail.body,
+      scroll.text.string == list.rows[2].text, scroll.text.frame.height > scroll.contentSize.height,
+      current?.id == savedSelection, generation == poller.board.changeCount
+    else {
+      print(
+        "FAIL hover", isVisible, attachedSheet == nil, list.rows.count, hoverDetail.detail != nil,
+        hoverDetail.body?.text.frame.height ?? 0)
+      throw CocoaError(.fileReadUnknown)
+    }
+    try render(detail, "hover-text")
+    hoverDetail.mouseExited(with: move)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.26))
+    guard hoverDetail.detail == nil else { throw CocoaError(.fileReadUnknown) }
+    print("PASS hover full text and original image, exit, unchanged selection and pasteboard")
+    guard workspace.files.current?.lastPathComponent == "Brief.pdf" else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    viewer = { row in viewers.show(row, viewer: true) }
+    workspace.viewer.run()
+    list.select(2)
+    try render(self, "long")
+    toggleMini()
+    try render(self, "mini-text")
+    mini?.preview.run()
+    mini?.next.run()
+    guard viewers.count == 2, viewers.windows[0].row.kind == "files",
+      let fileBody = viewers.windows[0].scroll.documentView as? FilePreview,
+      fileBody.current?.lastPathComponent == "Brief.pdf",
+      (viewers.windows[1].scroll.documentView as? NSTextView)?.string.contains("Release notes")
+        == true,
+      current?.id != viewers.windows[1].row.id
+    else { throw CocoaError(.fileReadUnknown) }
+    try awaitPreview(fileBody, PDFView.self)
+    try render(viewers.windows[0], "files-viewer")
+    let oldWidth = fileBody.document?.frame.width ?? 0
+    viewers.windows[0].setContentSize(.init(width: 560, height: 360))
+    viewers.windows[0].contentView?.layoutSubtreeIfNeeded()
+    guard let fileWidth = fileBody.document?.frame.width, fileWidth < oldWidth, fileWidth > 400
+    else {
+      print("FAIL file resize", oldWidth, fileBody.frame)
+      throw CocoaError(.fileReadUnknown)
+    }
+    try render(viewers.windows[0], "files-resized")
+    fileBody.step(1)
+    try awaitPreview(fileBody, QLPreviewView.self)
+    guard (fileBody.document as? QLPreviewView)?.previewItem?.previewItemURL == fixtures[1] else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    try render(viewers.windows[0], "quicklook-file")
+    fileBody.step(1)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+    guard fileBody.document == nil, fileBody.current?.lastPathComponent == "Missing.pdf" else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS PDFKit original document, Quick Look item switch, missing file clears old preview")
+    try render(viewers.windows[1], "text-viewer")
+    let textStage = viewers.windows[1]
+    let oldTextWidth = textStage.scroll.text.frame.width
+    textStage.setContentSize(.init(width: 440, height: 320))
+    textStage.contentView?.layoutSubtreeIfNeeded()
+    guard textStage.scroll.text.frame.width < oldTextWidth else {
+      print("FAIL text resize")
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS PDF and text adjust to viewport")
+    let historyBefore = try store.activeClips(limit: 100)
+    guard let selection = textStage.scroll.documentView as? NSTextView,
+      let copyEvent = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command,
+        timestamp: 0, windowNumber: textStage.windowNumber, context: nil, characters: "c",
+        charactersIgnoringModifiers: "c",
+        isARepeat: false, keyCode: 8)
+    else { throw CocoaError(.fileReadUnknown) }
+    selection.setSelectedRange(NSRange(location: 0, length: 7))
+    guard textStage.performKeyEquivalent(with: copyEvent),
+      poller.board.string(forType: .string) == "Release",
+      poller.board.types?.contains(PasteboardPoller.marker) == true
+    else { throw CocoaError(.fileReadUnknown) }
+    poller.poll(source: "test")
+    guard try store.activeClips(limit: 100) == historyBefore else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS native text selection Cmd-C without recapture on isolated board")
+    viewers.windows[0].close()
+    guard viewers.count == 1, viewers.windows[0].isVisible else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    viewers.closeAll()
+    toggleMini()
+    viewer = originalViewer
+    print("PASS independent file and text snapshots, navigation and close")
+    search.stringValue = "no-such-result"
+    filter()
+    try render(self, "no-match")
+    guard list.selected == nil else { throw CocoaError(.fileReadUnknown) }
+    search.stringValue = ""
+    filter()
+    workspace.choose()
+    let original = workspace.first?.id
+    workspace.exchange()
+    guard list.selected?.id == original else { throw CocoaError(.fileReadUnknown) }
+    workspace.exchange()
+    guard workspace.first != nil, workspace.first?.id != list.selected?.id else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    appearance = NSAppearance(named: .darkAqua)
+    setContentSize(minSize)
+    try render(self, "compact-dark")
+    appearance = NSAppearance(named: .accessibilityHighContrastAqua)
+    try render(self, "contrast")
+    appearance = nil
+    workspace.choose()
+    print("PASS synthetic multi-item search, empty result, file list, A/B selection")
+  }
+}

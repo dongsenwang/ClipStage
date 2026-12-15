@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>app.clipstage.mac</string>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+<key>CFBundleName</key><string>ClipStage</string>
+<key>CFBundleIconFile</key><string>ClipStage.icns</string>
+<key>CFBundleExecutable</key><string>ClipStage</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.2.5</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+<key>LSUIElement</key><true/>
+<key>NSScreenCaptureUsageDescription</key><string>ClipStage 需要截取屏幕内容以便置顶对比。</string>
+<key>NSAppleEventsUsageDescription</key><string>ClipStage 需要激活你刚才使用的 App 以完成粘贴。</string>
+<key>NSHumanReadableCopyright</key><string>ClipStage</string>
+</dict></plist>

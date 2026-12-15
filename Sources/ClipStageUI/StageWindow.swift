@@ -1,0 +1,437 @@
+// Floating comparison windows deliberately survive Space changes and app deactivation.
+import AppKit
+import ClipStageKit
+import ClipStageStore
+
+private final class Handle: NSView {
+  override var mouseDownCanMoveWindow: Bool { true }
+  override func mouseDown(with event: NSEvent) {
+    guard window?.isMovable == true else { return }
+    if event.clickCount == 2 {
+      (window as? StageWindow)?.fold()
+    } else {
+      window?.performDrag(with: event)
+    }
+  }
+}
+@MainActor package final class Stages {
+  package var count: Int { windows.count }
+  weak var replacing: StageWindow?
+  package var selectPartner: (ClipRow) -> Void = { _ in }
+  package var board: NSPasteboard = .general
+  var windows = [StageWindow]()
+  let store: Store
+  let defaults: UserDefaults
+  package init(store: Store, defaults: UserDefaults = .standard) {
+    self.store = store
+    self.defaults = defaults
+  }
+  func saveFrame(_ value: [Double], key: String) {
+    let index = "recentStageFrames"
+    var recent =
+      defaults.stringArray(forKey: index)
+      ?? defaults.dictionaryRepresentation().keys.filter {
+        $0.hasPrefix("stage.") && $0.split(separator: ".").count == 3
+      }.sorted()
+    recent.removeAll { $0 == key }
+    recent.insert(key, at: 0)
+    for old in recent.dropFirst(64) where old.hasPrefix("stage.") {
+      defaults.removeObject(forKey: old)
+    }
+    defaults.set(Array(recent.prefix(64)), forKey: index)
+    defaults.set(value, forKey: key)
+  }
+  @discardableResult package func show(_ row: ClipRow, viewer: Bool = false) -> StageWindow? {
+    do {
+      let assets = try store.assets(for: row.id)
+      guard !assets.isEmpty else { return nil }
+      let stage = StageWindow(row, assets, self, viewer: viewer)
+      windows.append(stage)
+      if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        && !CommandLine.arguments.contains("--self-test")
+      {
+        let origin = stage.frame.origin
+        stage.setFrameOrigin(.init(x: origin.x, y: origin.y - 6))
+        stage.alphaValue = 0
+        stage.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0.12
+          stage.animator().setFrameOrigin(origin)
+          stage.animator().alphaValue = stage.slider.doubleValue
+        }
+      } else {
+        stage.orderFrontRegardless()
+      }
+      return stage
+    } catch {
+      report(error)
+      return nil
+    }
+  }
+  package func compare(_ a: ClipRow, _ b: ClipRow) {
+    let existing = replacing?.row.id == a.id ? replacing : nil
+    replacing = nil
+    guard let left = existing ?? show(a) else { return }
+    guard let right = show(b) else {
+      if existing == nil { left.close() }
+      return
+    }
+    left.partner?.close()
+    left.partner = right
+    right.partner = left
+    left.setSlot("A")
+    right.setSlot("B")
+    pair(right, overlay: false)
+  }
+  package func verifyPair(_ render: (NSWindow, String) throws -> Void) throws {
+    guard windows.count == 2, let first = windows.first, let second = windows.last,
+      first.partner === second,
+      first.frame.maxX <= second.frame.minX + 1
+    else { throw CocoaError(.fileReadUnknown) }
+    first.topButton.performClick(nil)
+    guard first.level == .normal, !first.isFloatingPanel, first.isVisible, second.isFloatingPanel
+    else { throw CocoaError(.fileReadUnknown) }
+    try render(first, "stage-unpinned")
+    first.topButton.performClick(nil)
+    guard first.level == .floating, first.isFloatingPanel else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS independently unpin and repin without closing")
+    try render(first, "stage-a")
+    try render(second, "stage-b")
+    first.swap()
+    guard first.frame.minX >= second.frame.maxX - 1 else { throw CocoaError(.fileReadUnknown) }
+    first.pair(true)
+    guard first.frame == second.frame, first.alphaValue == 0.5 else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    first.lock()
+    guard !first.isMovable else { throw CocoaError(.fileReadUnknown) }
+    first.lock()
+    print("PASS pair tile, swap, overlay, opacity, lock")
+  }
+  package func closeAll() { for stage in windows { stage.close() } }
+  func requestPartner(_ front: StageWindow) {
+    replacing = front
+    selectPartner(front.row)
+  }
+  func pair(_ front: StageWindow, overlay: Bool) {
+    guard let other = front.partner ?? windows.last(where: { $0 !== front }),
+      let area = front.screen?.visibleFrame
+    else {
+      requestPartner(front)
+      return
+    }
+    if front.partner == nil {
+      front.partner = other
+      other.partner = front
+      other.setSlot("A")
+      front.setSlot("B")
+    }
+    let (left, right) = area.divided(atDistance: area.width / 2, from: .minXEdge)
+    let atLeft = front.slot.stringValue == "A"
+    other.setFrame(overlay ? front.frame : (atLeft ? right : left), display: true)
+    other.slider.doubleValue = 1
+    other.opacity()
+    other.orderFrontRegardless()
+    if !overlay { front.setFrame(atLeft ? left : right, display: true) }
+    front.slider.doubleValue = overlay ? 0.5 : 1
+    front.opacity()
+    front.orderFrontRegardless()
+  }
+}
+@MainActor package final class StageWindow: NSPanel {
+  package override var canBecomeKey: Bool { true }
+  package override var canBecomeMain: Bool { false }
+  let row: ClipRow
+  let assets: [(String, Data)]
+  weak var partner: StageWindow?
+  weak var manager: Stages?
+  let slider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+  private var text: PreviewText { scroll.text }
+  lazy var topButton = Button("取消置顶") { [weak self] in
+    guard let self else { return }
+    setOnTop(!isFloatingPanel)
+  }
+  private func setOnTop(_ active: Bool) {
+    isFloatingPanel = active
+    level =
+      active
+      ? (manager?.defaults.bool(forKey: "above") == true ? .screenSaver : .floating) : .normal
+    collectionBehavior =
+      active
+      ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+      : [.managed, .participatesInCycle]
+    let key = active ? "取消置顶" : "窗口置顶"
+    topButton.languageKey = key
+    topButton.title = L(key)
+    topButton.image = NSImage(
+      systemSymbolName: active ? "pin.slash" : "macwindow.on.rectangle",
+      accessibilityDescription: nil)
+    topButton.imagePosition = .imageLeading
+    topButton.controlSize = .small
+    topButton.toolTip = L(key)
+    topButton.setAccessibilityLabel(L(key))
+    topButton.setAccessibilityIdentifier("stage.toggleAbove")
+    topButton.contentTintColor = active ? .controlAccentColor : .labelColor
+  }
+  let slot = caption("", 12, .bold)
+  func setSlot(_ value: String) {
+    slot.isHidden = value.isEmpty
+    slot.stringValue = value
+    slot.textColor = .white
+    slot.wantsLayer = true
+    slot.layer?.cornerRadius = 6
+    slot.layer?.backgroundColor = (value == "A" ? NSColor.systemBlue : NSColor.systemIndigo).cgColor
+  }
+  lazy var moreButton = tool("ellipsis.circle", "更多操作") { [weak self] in self?.showMore() }
+  private func showMore() {
+    let menu = NSMenu()
+    let items = ["在新视窗中打开", row.kind == "image" ? "缩放" : "切换等宽字体", "交换 A 和 B", "更换对比项", "锁定"]
+    for (index, name) in items.enumerated() where !(index == 1 && row.kind == "files") {
+      let item = menu.addItem(
+        withTitle: L(name), action: #selector(performMore(_:)), keyEquivalent: "")
+      item.target = self
+      item.tag = index
+      if (index == 4 && fixed) || (index == 1 && mono) { item.state = .on }
+    }
+    menu.popUp(positioning: nil, at: .init(x: 0, y: moreButton.bounds.maxY), in: moreButton)
+  }
+  @objc private func performMore(_ item: NSMenuItem) {
+    switch item.tag {
+    case 0: manager?.show(row, viewer: true)
+    case 1:
+      if row.kind == "image" {
+        scroll.magnification = scroll.magnification >= 4 ? 1 : scroll.magnification * 2
+      } else {
+        fontToggle()
+      }
+    case 2: swap()
+    case 3: manager?.requestPartner(self)
+    case 4: lock()
+    default: break
+    }
+  }
+  lazy var lockButton = tool("lock.open", "锁定") { [weak self] in self?.lock() }
+  func swap() {
+    guard let partner else {
+      manager?.requestPartner(self)
+      return
+    }
+    let previous = slot.stringValue
+    setSlot(partner.slot.stringValue)
+    partner.setSlot(previous)
+    if frame == partner.frame { partner.pair(true) } else { pair(false) }
+  }
+  let scroll = DetailScroll()
+  let viewer: Bool
+  private var expanded: NSRect?
+  private var fixed = false
+  private var mono = false
+  init(_ row: ClipRow, _ assets: [(String, Data)], _ group: Stages, viewer: Bool) {
+    self.viewer = viewer
+    self.row = row
+    self.assets = assets
+    manager = group
+    super.init(
+      contentRect: .init(
+        x: 0, y: 0, width: viewer ? min(860, cursorScreen()?.visibleFrame.width ?? 860) : 640,
+        height: viewer ? min(560, (cursorScreen()?.visibleFrame.height ?? 600) - 40) : 340),
+      styleMask: viewer
+        ? [.nonactivatingPanel, .titled, .closable, .resizable]
+        : [.nonactivatingPanel, .resizable, .borderless], backing: .buffered,
+      defer: false)
+    minSize = viewer ? .init(width: 320, height: 200) : .init(width: 520, height: 40)
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    setOnTop(true)
+    title =
+      viewer
+      ? "ClipStage · "
+        + L(row.kind == "files" ? "文件" : row.kind == "image" ? "图片" : row.isLink ? "链接" : "文本") : ""
+    titleVisibility = viewer ? .visible : .hidden
+    titlebarAppearsTransparent = true
+    isMovableByWindowBackground = true
+    backgroundColor = .clear
+    isOpaque = false
+    animationBehavior = .none
+    let root = surface(14)
+    hasShadow = true
+    contentView = root
+    let handle = Handle()
+    handle.frame = .init(x: 0, y: root.bounds.height - 40, width: root.bounds.width, height: 40)
+    handle.autoresizingMask = [.width, .minYMargin]
+    slot.alignment = .center
+    setSlot("")
+    slot.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    slot.widthAnchor.constraint(equalToConstant: 20).isActive = true
+    let label = NSTextField(labelWithString: row.shortTitle)
+    label.font = .preferredFont(forTextStyle: .headline)
+    label.textColor = .labelColor
+    label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    label.lineBreakMode = .byTruncatingTail
+    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let icon = NSImageView(
+      image: NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil) ?? NSImage())
+    slider.target = self
+    slider.action = #selector(opacity)
+    slider.widthAnchor.constraint(equalToConstant: 64).isActive = true
+    slider.doubleValue = group.defaults.object(forKey: "opacity") as? Double ?? 1
+    slider.toolTip = L("不透明度")
+    slider.setAccessibilityIdentifier("stage.opacity")
+    slider.setAccessibilityLabel(L("不透明度"))
+    let format =
+      row.kind == "image"
+      ? tool("plus.magnifyingglass", "缩放") { [weak self] in
+        guard let self else { return }
+        self.scroll.magnification =
+          self.scroll.magnification >= 4 ? 1 : self.scroll.magnification * 2
+      } : tool("textformat", "切换等宽字体") { [weak self] in self?.fontToggle() }
+    let summary = caption("", 12, .medium)
+    summary.stringValue =
+      row.kind == "files"
+      ? String(format: L("%d 个文件"), (row.text ?? "").split(separator: "\n").count)
+      : row.kind == "image"
+        ? (row.text ?? row.title) : String(format: L("%d 个字符"), (row.text ?? "").count)
+    summary.textColor = Ink.muted
+    summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    format.isHidden = row.kind == "files"
+    let bar = stack(
+      viewer
+        ? [
+          icon, summary, slot, flexibleGap(), topButton,
+          tool("doc.on.doc", "复制") { [weak self] in self?.copyAll() }, format,
+          tool("rectangle.split.2x1", "并排") { [weak self] in self?.pair(false) },
+        ]
+        : [
+          slot, icon, label, flexibleGap(),
+          tool("doc.on.doc", "复制") { [weak self] in self?.copyAll() },
+          tool("rectangle.split.2x1", "并排") { [weak self] in self?.pair(false) },
+          tool("square.on.square", "叠加") { [weak self] in self?.pair(true) },
+          slider, topButton, moreButton,
+          tool("xmark", "关闭对比层") { [weak self] in self?.close() },
+        ])
+    bar.spacing = 5
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    handle.addSubview(bar)
+    NSLayoutConstraint.activate([
+      bar.leadingAnchor.constraint(equalTo: handle.leadingAnchor, constant: 14),
+      bar.trailingAnchor.constraint(equalTo: handle.trailingAnchor, constant: -10),
+      bar.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
+    ])
+    scroll.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: root.bounds.height - 40)
+    scroll.autoresizingMask = [.width, .height]
+    scroll.display(row, assets: assets, board: group.board)
+    mono = row.codeStyle
+    root.addSubview(scroll)
+    root.addSubview(handle)
+    place(self)
+    if !viewer, let screen = cursorScreen(),
+      let values = group.defaults.array(forKey: key(screen)) as? [Double],
+      values.count == 4
+    {
+      let area = screen.visibleFrame
+      let rect = NSRect(
+        x: area.minX + values[0] * area.width, y: area.minY + values[1] * area.height,
+        width: values[2] * area.width, height: values[3] * area.height)
+      setFrame(constrainFrameRect(rect, to: screen), display: false)
+    } else if !viewer, let prev = group.windows.last, prev.screen == screen {
+      setFrame(constrainFrameRect(prev.frame.offsetBy(dx: 24, dy: -24), to: screen), display: false)
+    }
+    if viewer {
+      slider.doubleValue = 1
+      if let area = screen?.visibleFrame, let prev = group.windows.last {
+        let x = prev.frame.minX + 32
+        let y = prev.frame.maxY - 32 - frame.height
+        setFrameOrigin(
+          .init(
+            x: x + frame.width > area.maxX ? area.minX + 16 : x,
+            y: y < area.minY ? area.maxY - frame.height : y))
+      }
+    }
+    opacity()
+  }
+  private func key(_ screen: NSScreen) -> String {
+    "stage.\(row.id).\(screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber ?? 0)"
+  }
+  func fold() {
+    if viewer {
+      zoom(nil)
+      return
+    }
+    if let original = expanded {
+      setFrame(original, display: true)
+      expanded = nil
+    } else {
+      expanded = frame
+      setFrame(
+        .init(x: frame.minX, y: frame.maxY - 40, width: frame.width, height: 40), display: true)
+    }
+  }
+  func lock() {
+    fixed.toggle()
+    lockButton.image = NSImage(
+      systemSymbolName: fixed ? "lock.fill" : "lock.open", accessibilityDescription: L("锁定"))
+    lockButton.contentTintColor = fixed ? Ink.accent : .labelColor
+    isMovable = !fixed
+    isMovableByWindowBackground = !fixed
+    if fixed { styleMask.remove(.resizable) } else { styleMask.insert(.resizable) }
+  }
+  func fontToggle() {
+    mono.toggle()
+    text.font =
+      mono ? .monospacedSystemFont(ofSize: 12.5, weight: .regular) : .systemFont(ofSize: 14)
+  }
+  func pair(_ overlay: Bool) { manager?.pair(self, overlay: overlay) }
+  func copyAll() {
+    if let board = manager?.board, !PasteboardWriter.write(assets, to: board) { NSSound.beep() }
+  }
+  @objc func opacity() {
+    alphaValue = max(0.12, slider.doubleValue)
+    scroll.alphaValue = slider.doubleValue / alphaValue
+  }
+  package override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.contains(.command) {
+      switch event.keyCode {
+      case 13:
+        close()
+        return true
+      case 2:
+        manager?.show(row, viewer: viewer)
+        return true
+      case 8:
+        if text.selectedRange().length > 0 { text.copy(nil) } else { copyAll() }
+        return true
+      default: break
+      }
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+  package override func close() {
+    if !viewer, let screen {
+      let area = screen.visibleFrame
+      let r = expanded ?? frame
+      manager?.saveFrame(
+        [
+          (r.minX - area.minX) / area.width, (r.minY - area.minY) / area.height,
+          r.width / area.width,
+          r.height / area.height,
+        ], key: key(screen))
+    }
+    (scroll.documentView as? FilePreview)?.clear()
+    partner?.setSlot("")
+    partner?.partner = nil
+    partner = nil
+    manager?.windows.removeAll { $0 === self }
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      orderOut(nil)
+      return
+    }
+    NSAnimationContext.runAnimationGroup {
+      $0.duration = 0.12
+      animator().alphaValue = 0
+    } completionHandler: {
+      self.orderOut(nil)
+    }
+  }
+}

@@ -1,0 +1,245 @@
+// GRDB 读写与记录层过期策略，供应用和隔离自检共用。
+import Foundation
+import GRDB
+import ClipStageCore
+
+package struct ClipRow: Equatable {
+    package var id: String
+    package var kind: String            // text | rtf | image | files
+    package var preview: String?
+    package var title: String
+    package var text: String?
+    package var createdAt: Double       // unix seconds
+    package var lastCopiedAt: Double
+    package var copyCount: Int
+    package var pinned: Bool
+    package var deletedAt: Double?
+    package var fingerprint: String
+    package var sourceBundle: String?
+    package var thumbPath: String?
+}
+
+
+package final class Store {
+
+    let db: DatabaseQueue
+    package var dbURL: URL { URL(fileURLWithPath: db.path) }
+
+    /// 由调用方选择数据库，避免自检清空用户的正式剪贴板历史。
+    package init(databaseURL: URL) throws {
+        var config = Configuration()
+        config.journalMode = .wal
+        db = try DatabaseQueue(path: databaseURL.path, configuration: config)
+        try Self.migrator.migrate(db)
+    }
+
+    static let migrator: DatabaseMigrator = {
+        var m = DatabaseMigrator()
+        m.registerMigration("v1") { db in
+            try db.execute(sql: """
+            CREATE TABLE clip(
+              id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              title TEXT NOT NULL,
+              text TEXT,
+              createdAt DOUBLE NOT NULL,
+              lastCopiedAt DOUBLE NOT NULL,
+              copyCount INTEGER NOT NULL DEFAULT 1,
+              pinned INTEGER NOT NULL DEFAULT 0,
+              deletedAt DOUBLE,
+              fingerprint TEXT NOT NULL,
+              sourceBundle TEXT,
+              thumbPath TEXT
+            );
+            CREATE UNIQUE INDEX clip_fp ON clip(fingerprint);
+            CREATE INDEX clip_order ON clip(lastCopiedAt DESC);
+            CREATE TABLE asset(
+              clipId TEXT NOT NULL,
+              type TEXT NOT NULL,
+              data BLOB NOT NULL,
+              PRIMARY KEY(clipId, type)
+            );
+            CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
+        }
+        // 原始骨架的 v1 已有用户可运行，追加迁移以保留旧库。
+        m.registerMigration("v2-preview") { db in
+            try db.execute(sql: """
+                ALTER TABLE clip ADD COLUMN preview TEXT;
+                CREATE INDEX clip_records ON clip(deletedAt) WHERE deletedAt IS NOT NULL;
+                UPDATE clip SET pinned = 0 WHERE deletedAt IS NOT NULL;
+                """)
+        }
+        m.registerMigration("v3-active-index") { db in
+            try db.execute(sql: "CREATE INDEX clip_active ON clip(lastCopiedAt) WHERE pinned = 0 AND deletedAt IS NULL")
+        }
+        return m
+    }()
+
+    // MARK: - Queries
+
+    /// 置顶不占普通名额，最近复制的记录优先。
+    package func activeClips(limit: Int) throws -> [ClipRow] {
+        try db.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT * FROM clip WHERE deletedAt IS NULL AND (pinned = 1 OR id IN (
+                    SELECT id FROM clip WHERE pinned = 0 AND deletedAt IS NULL
+                    ORDER BY lastCopiedAt DESC, rowid DESC LIMIT ?))
+                ORDER BY pinned DESC, lastCopiedAt DESC, rowid DESC
+                """, arguments: [max(0, limit)]).map(Self.decode)
+        }
+    }
+
+    package func recordClips() throws -> [ClipRow] {
+        try db.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0 ORDER BY deletedAt DESC").map(Self.decode)
+        }
+    }
+
+    package func assets(for clipId: String) throws -> [(String, Data)] {
+        try db.read { db in
+            try Row.fetchAll(db, sql: "SELECT type, data FROM asset WHERE clipId = ?", arguments: [clipId])
+                .map { ($0["type"], $0["data"]) }
+        }
+    }
+
+    static func decode(_ r: Row) -> ClipRow {
+        ClipRow(id: r["id"], kind: r["kind"], preview: r["preview"], title: r["title"], text: r["text"],
+                createdAt: r["createdAt"], lastCopiedAt: r["lastCopiedAt"],
+                copyCount: r["copyCount"], pinned: (r["pinned"] as Int) != 0,
+                deletedAt: r["deletedAt"], fingerprint: r["fingerprint"],
+                sourceBundle: r["sourceBundle"], thumbPath: r["thumbPath"])
+    }
+
+    // MARK: - Mutations
+
+    /// 记录一次复制；同指纹则累加次数并顶到最前。
+    @discardableResult
+    package func ingest(kind: String, title: String, preview: String? = nil, text: String?, assets: [(String, Data)],
+                fingerprint: String, sourceBundle: String?) throws -> ClipRow {
+        let now = Date().timeIntervalSince1970
+        return try db.write { db in
+            let clipId = UUID().uuidString
+            if let row = try Row.fetchOne(db, sql: "SELECT id FROM clip WHERE fingerprint = ?", arguments: [fingerprint]) {
+                let existing: String = row["id"]
+                try db.execute(sql: "UPDATE clip SET lastCopiedAt = ?, copyCount = copyCount + 1, deletedAt = NULL WHERE id = ?",
+                               arguments: [now, existing])
+                return try Self.fetch(db, existing)
+            }
+            try db.execute(sql: """
+                INSERT INTO clip(id, kind, title, preview, text, createdAt, lastCopiedAt, copyCount, pinned, fingerprint, sourceBundle)
+                VALUES(?,?,?,?,?,?,?,1,0,?,?)
+                """, arguments: [clipId, kind, title, preview, text, now, now, fingerprint, sourceBundle])
+            for (type, data) in assets {
+                try db.execute(sql: "INSERT OR REPLACE INTO asset(clipId, type, data) VALUES(?,?,?)",
+                               arguments: [clipId, type, data])
+            }
+            return try Self.fetch(db, clipId)
+        }
+    }
+
+    private static func fetch(_ db: Database, _ id: String) throws -> ClipRow {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM clip WHERE id = ?", arguments: [id]) else {
+            throw DatabaseError(message: "写入后未找到剪贴板记录")
+        }
+        return decode(row)
+    }
+
+    /// 删除 = 下放到“记录”（不立即物理删除），3 天后由 purge 清理。
+    package func demoteToRecord(_ clipId: String) throws {
+        try db.write { db in
+            try db.execute(sql: "UPDATE clip SET deletedAt = ?, pinned = 0 WHERE id = ? AND deletedAt IS NULL",
+                           arguments: [Date().timeIntervalSince1970, clipId])
+        }
+    }
+
+    /// 放出：从记录回到活跃区（清空删除标记，刷新时间）。
+    package func promoteFromRecord(_ clipId: String) throws {
+        try db.write { db in
+            try db.execute(sql: "UPDATE clip SET deletedAt = NULL, lastCopiedAt = ? WHERE id = ?",
+                           arguments: [Date().timeIntervalSince1970, clipId])
+        }
+    }
+
+    package func setPinned(_ clipId: String, _ pinned: Bool) throws {
+        try db.write { db in try db.execute(sql: "UPDATE clip SET pinned = ? WHERE id = ? AND deletedAt IS NULL", arguments: [pinned ? 1 : 0, clipId]) }
+    }
+
+    package func clearActive() throws {
+        try db.write { db in try db.execute(sql: "UPDATE clip SET deletedAt = ? WHERE pinned = 0 AND deletedAt IS NULL", arguments: [Date().timeIntervalSince1970]) }
+    }
+
+    package func clearRecords() throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM asset WHERE clipId IN (SELECT id FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0)")
+            try db.execute(sql: "DELETE FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0")
+        }
+        // 仅在用户主动清理时回收空页，避免普通采集触发整库重写。
+        try db.vacuum()
+        _ = try db.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+    }
+
+    package func databaseSizeBytes() throws -> Int64 {
+        _ = try db.writeWithoutTransaction { try $0.checkpoint(.passive) }
+        return try Int64(dbURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+    }
+
+    package func hardDelete(_ id: String) throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM asset WHERE clipId = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM clip WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// 保留策略落库：活跃 20（新→旧），其余 3 天内留在记录，超期物理删除；置顶豁免。
+    package func applyRetention(activeCount: Int = 20, days: Int = 3, now: Date = Date()) throws {
+        let policy = RetentionPolicy(activeCount: activeCount, recordRetentionDays: days, now: now)
+        let nowTS = now.timeIntervalSince1970
+        let cutoff = policy.cutoff.timeIntervalSince1970
+        try db.write { db in
+            // Keep work constant in SQL statement count even after extended offline periods.
+            try db.execute(sql: """
+                UPDATE clip SET deletedAt = ? WHERE rowid IN (
+                  SELECT rowid FROM clip WHERE pinned = 0 AND deletedAt IS NULL
+                  ORDER BY lastCopiedAt DESC, rowid DESC LIMIT -1 OFFSET ?)
+                """, arguments: [nowTS, policy.activeLimit])
+            try db.execute(sql: """
+                DELETE FROM asset WHERE clipId IN (SELECT id FROM clip WHERE pinned = 0 AND deletedAt < ?)
+                """, arguments: [cutoff])
+            try db.execute(sql: "DELETE FROM clip WHERE pinned = 0 AND deletedAt < ?", arguments: [cutoff])
+        }
+    }
+
+}
+
+extension Store {
+    package func recordCount() throws -> Int {
+        try db.read { try Int.fetchOne($0,sql:"SELECT COUNT(*) FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0") ?? 0 }
+    }
+}
+extension Store {
+    package func reset() throws {
+        try db.write { try $0.execute(sql:"DELETE FROM asset; DELETE FROM clip; DELETE FROM kv;") }
+        try db.vacuum()
+    }
+}
+
+extension Store {
+    package var thumbs: URL { dbURL.deletingLastPathComponent().appendingPathComponent("thumbs",isDirectory:true) }
+    package func thumbnail(_ data:Data,id:String) throws {
+        guard UUID(uuidString:id) != nil else { return }
+        try FileManager.default.createDirectory(at:thumbs,withIntermediateDirectories:true)
+        let url = thumbs.appendingPathComponent(id+".png")
+        try data.write(to:url,options:.atomic)
+        try db.write { try $0.execute(sql:"UPDATE clip SET thumbPath = ? WHERE id = ?",arguments:[url.path,id]) }
+    }
+    package func removeOrphans() throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath:thumbs.path) else { return }
+        let keep = try db.read { try Set(String.fetchAll($0,sql:"SELECT id FROM clip WHERE thumbPath IS NOT NULL")) }
+        for url in try fm.contentsOfDirectory(at:thumbs,includingPropertiesForKeys:nil) where url.pathExtension == "png" {
+            let id = url.deletingPathExtension().lastPathComponent
+            if UUID(uuidString:id) != nil && !keep.contains(id) { try fm.removeItem(at:url) }
+        }
+    }
+}
