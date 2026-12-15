@@ -142,6 +142,18 @@ extension MainPanel {
     let layer = viewers.windows[1]
     guard layer.styleMask.contains(.fullSizeContentView), layer.slider.window === layer,
       layer.slider.accessibilityIdentifier() == "stage.opacity" else { throw CocoaError(.fileReadUnknown) }
+    guard let yellow = layer.standardWindowButton(.miniaturizeButton) else { throw CocoaError(.fileReadUnknown) }
+    layer.contentView?.layoutSubtreeIfNeeded()
+    let center = layer.slider.convert(layer.slider.bounds, to: nil)
+    guard var root = layer.contentView else { throw CocoaError(.fileReadUnknown) }
+    while let parent = root.superview { root = parent }
+    let point = root.convert(NSPoint(x: center.midX, y: center.midY), from: nil)
+    let offset = abs(yellow.convert(yellow.bounds, to: nil).midY - center.midY)
+    guard yellow.isEnabled, offset <= 4, root.hitTest(point) === layer.slider else {
+      print("FAIL viewer controls", yellow.isEnabled, offset, root.hitTest(point) as Any)
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS viewer miniaturize enabled and slider hit test")
     layer.slider.doubleValue = 0.6
     layer.opacity()
     guard abs(layer.alphaValue - 0.6) < 0.01, layer.scroll.alphaValue == 1 else { throw CocoaError(.fileReadUnknown) }

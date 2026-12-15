@@ -238,10 +238,10 @@ private final class Handle: NSView {
         x: 0, y: 0, width: viewer ? min(860, cursorScreen()?.visibleFrame.width ?? 860) : 640,
         height: viewer ? min(560, (cursorScreen()?.visibleFrame.height ?? 600) - 40) : 340),
       styleMask: viewer
-        ? [.nonactivatingPanel, .titled, .closable, .resizable, .fullSizeContentView]
+        ? [.nonactivatingPanel, .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         : [.nonactivatingPanel, .resizable, .borderless], backing: .buffered,
       defer: false)
-    minSize = viewer ? .init(width: 320, height: 200) : .init(width: 520, height: 40)
+    minSize = viewer ? .init(width: 410, height: 200) : .init(width: 520, height: 40)
     isReleasedWhenClosed = false
     hidesOnDeactivate = false
     setOnTop(true)
@@ -249,7 +249,7 @@ private final class Handle: NSView {
       viewer
       ? "ClipStage · "
         + L(row.kind == "files" ? "文件" : row.kind == "image" ? "图片" : row.isLink ? "链接" : "文本") : ""
-    titleVisibility = viewer ? .visible : .hidden
+    titleVisibility = .hidden
     titlebarAppearsTransparent = true
     isMovableByWindowBackground = true
     backgroundColor = .clear
@@ -317,7 +317,7 @@ private final class Handle: NSView {
     bar.translatesAutoresizingMaskIntoConstraints = false
     handle.addSubview(bar)
     NSLayoutConstraint.activate([
-      bar.leadingAnchor.constraint(equalTo: handle.leadingAnchor, constant: 14),
+      bar.leadingAnchor.constraint(equalTo: handle.leadingAnchor, constant: viewer ? 80 : 14),
       bar.trailingAnchor.constraint(equalTo: handle.trailingAnchor, constant: -10),
       bar.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
     ])
@@ -327,11 +327,14 @@ private final class Handle: NSView {
     mono = row.codeStyle
     root.addSubview(scroll)
     root.addSubview(handle)
-    if viewer, let guide = contentLayoutGuide as? NSLayoutGuide {
+    if viewer {
+      toolbarStyle = .unifiedCompact
+      toolbar = NSToolbar(identifier: "ClipStage.viewer")
+      titlebarSeparatorStyle = .none
       handle.translatesAutoresizingMaskIntoConstraints = false
       scroll.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
-        handle.topAnchor.constraint(equalTo: guide.topAnchor),
+        handle.topAnchor.constraint(equalTo: root.topAnchor),
         handle.heightAnchor.constraint(equalToConstant: 40),
         handle.leadingAnchor.constraint(equalTo: root.leadingAnchor),
         handle.trailingAnchor.constraint(equalTo: root.trailingAnchor),
