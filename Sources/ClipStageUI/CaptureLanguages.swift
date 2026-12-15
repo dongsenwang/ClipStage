@@ -1,5 +1,47 @@
 import AppKit
 import Vision
+import Translation
+
+enum CaptureTranslation: Equatable {
+  case installed, needsDownload, unsupported, legacy, failed
+
+  @available(macOS 26, *)
+  static func map(_ status: LanguageAvailability.Status) -> Self {
+    switch status {
+    case .installed: return .installed
+    case .supported: return .needsDownload
+    case .unsupported: return .unsupported
+    @unknown default: return .failed
+    }
+  }
+
+  static func check(source: String, target: String) async -> Self {
+    guard #available(macOS 26, *) else { return .legacy }
+    return map(await LanguageAvailability().status(
+      from: Locale.Language(identifier: source), to: Locale.Language(identifier: target)))
+  }
+
+  @available(macOS 26, *)
+  static func failure(_ error: Error) -> Self {
+    switch error {
+    case TranslationError.notInstalled: return .needsDownload
+    case TranslationError.unsupportedSourceLanguage, TranslationError.unsupportedTargetLanguage,
+      TranslationError.unsupportedLanguagePairing, TranslationError.unableToIdentifyLanguage:
+      return .unsupported
+    default: return .failed
+    }
+  }
+
+  static func supportedTargets(_ languages: [Locale.Language]) -> [String] {
+    CaptureLanguages.targets.filter { identifier in
+      let candidate = Locale.Language(identifier: identifier)
+      return languages.contains { language in
+        language.languageCode == candidate.languageCode && language.script == candidate.script
+      }
+    }
+  }
+}
+
 
 package enum CaptureLanguages {
   static let ocr = [
@@ -67,9 +109,30 @@ extension SettingsWindow {
     let translation = choice(
       "translationTarget", "character.bubble", "翻译为",
       choices: [("", L("自动中英互译"))] + names(CaptureLanguages.targets))
-    if #available(macOS 26, *) {
-    } else {
-      translation.subviews.compactMap { $0 as? NSPopUpButton }.first?.isEnabled = false
+    if let popup = translation.subviews.compactMap({ $0 as? NSPopUpButton }).first {
+      popup.isEnabled = false
+      if #available(macOS 26, *) {
+        Task { @MainActor [weak popup, weak self] in
+          let languages = await LanguageAvailability().supportedLanguages
+          guard let self, let popup else { return }
+          let targets = CaptureTranslation.supportedTargets(languages)
+          let saved = defaults.string(forKey: "translationTarget") ?? ""
+          popup.removeAllItems()
+          for (value, title) in [("", L("自动中英互译"))] + names(targets) {
+            popup.addItem(withTitle: title)
+            popup.lastItem?.representedObject = value
+          }
+          if !saved.isEmpty && !targets.contains(saved) {
+            // Keep the stored choice intact if availability changes or the service is offline.
+            popup.addItem(withTitle: L("当前目标不可用"))
+            popup.lastItem?.isEnabled = false
+            popup.selectItem(at: popup.numberOfItems - 1)
+          } else {
+            popup.selectItem(at: max(0, popup.indexOfItem(withRepresentedObject: saved)))
+          }
+          popup.isEnabled = !targets.isEmpty
+        }
+      }
     }
     let hint = caption("翻译需要 macOS 26 和已安装的语言包", 12)
     hint.textColor = Ink.muted

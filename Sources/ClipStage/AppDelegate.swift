@@ -273,6 +273,7 @@ import ScreenCaptureKit
         }
     }
     func smoke() throws {
+        try CaptureLanguages.verifyTranslationRoutes()
         func render(_ window: NSWindow, _ name: String) throws {
             guard CommandLine.arguments.contains("--render"), let view = window.contentView else { return }
             view.layoutSubtreeIfNeeded()

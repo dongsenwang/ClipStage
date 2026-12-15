@@ -207,3 +207,8 @@
 "有效占用" = "Used pages";
 "开启存储容量守卫？超限的旧记录将永久删除。" = "Enable storage limits? Old records over the limits will be permanently deleted.";
 "记录上限 %d 条" = "Record limit: %d";
+"请前往「系统设置 → 通用 → 语言与地区 → 翻译语言」，下载原文和目标语言后重试。" = "In System Settings → General → Language & Region → Translation Languages, download both languages and try again.";
+"系统不支持当前语言组合。请在 ClipStage 设置的「截图」中更换翻译目标。" = "This language pair is unsupported. Choose another target in ClipStage Settings → Screenshots.";
+"翻译暂时不可用，请稍后重试或复制原文。" = "Translation is unavailable. Try again later or copy the original text.";
+"复制原文" = "Copy Original Text";
+"当前目标不可用" = "Current target unavailable";

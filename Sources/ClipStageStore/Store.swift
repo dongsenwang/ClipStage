@@ -38,7 +38,7 @@ package final class Store {
         var m = DatabaseMigrator()
         m.registerMigration("v1") { db in
             try db.execute(sql: """
-            CREATE TABLE clip(
+            CREATE TABLE IF NOT EXISTS clip(
               id TEXT PRIMARY KEY,
               kind TEXT NOT NULL,
               title TEXT NOT NULL,
@@ -52,32 +52,36 @@ package final class Store {
               sourceBundle TEXT,
               thumbPath TEXT
             );
-            CREATE UNIQUE INDEX clip_fp ON clip(fingerprint);
-            CREATE INDEX clip_order ON clip(lastCopiedAt DESC);
-            CREATE TABLE asset(
+            CREATE UNIQUE INDEX IF NOT EXISTS clip_fp ON clip(fingerprint);
+            CREATE INDEX IF NOT EXISTS clip_order ON clip(lastCopiedAt DESC);
+            CREATE TABLE IF NOT EXISTS asset(
               clipId TEXT NOT NULL,
               type TEXT NOT NULL,
               data BLOB NOT NULL,
               PRIMARY KEY(clipId, type)
             );
-            CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
         }
         // 原始骨架的 v1 已有用户可运行，追加迁移以保留旧库。
         m.registerMigration("v2-preview") { db in
+            if try !db.columns(in: "clip").contains(where: { $0.name.lowercased() == "preview" }) {
+                try db.execute(sql: "ALTER TABLE clip ADD COLUMN preview TEXT")
+            }
             try db.execute(sql: """
-                ALTER TABLE clip ADD COLUMN preview TEXT;
-                CREATE INDEX clip_records ON clip(deletedAt) WHERE deletedAt IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS clip_records ON clip(deletedAt) WHERE deletedAt IS NOT NULL;
                 UPDATE clip SET pinned = 0 WHERE deletedAt IS NOT NULL;
                 """)
         }
         m.registerMigration("v3-active-index") { db in
-            try db.execute(sql: "CREATE INDEX clip_active ON clip(lastCopiedAt) WHERE pinned = 0 AND deletedAt IS NULL")
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS clip_active ON clip(lastCopiedAt) WHERE pinned = 0 AND deletedAt IS NULL")
         }
         m.registerMigration("v4-content-hash") { db in
+            if try !db.columns(in: "clip").contains(where: { $0.name.lowercased() == "contenthash" }) {
+                try db.execute(sql: "ALTER TABLE clip ADD COLUMN contentHash TEXT")
+            }
             try db.execute(sql: """
-                ALTER TABLE clip ADD COLUMN contentHash TEXT;
-                CREATE INDEX clip_content ON clip(contentHash) WHERE contentHash IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS clip_content ON clip(contentHash) WHERE contentHash IS NOT NULL;
                 """)
         }
         return m

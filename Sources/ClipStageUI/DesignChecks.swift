@@ -4,6 +4,26 @@ import ClipStageKit
 import ClipStageStore
 import PDFKit
 import QuickLookUI
+import Translation
+
+extension CaptureLanguages {
+  package static func verifyTranslationRoutes() throws {
+    if #available(macOS 26, *) {
+      let candidates = CaptureTranslation.supportedTargets([
+        Locale.Language(identifier: "en-US"), Locale.Language(identifier: "zh-Hant-TW")
+      ])
+      guard CaptureTranslation.map(.installed) == .installed,
+        CaptureTranslation.map(.supported) == .needsDownload,
+        CaptureTranslation.map(.unsupported) == .unsupported,
+        CaptureTranslation.failure(TranslationError.notInstalled) == .needsDownload,
+        CaptureTranslation.failure(TranslationError.unsupportedLanguagePairing) == .unsupported,
+        CaptureTranslation.failure(TranslationError.internalError) == .failed,
+        candidates == ["zh-Hant", "en"] else { throw CocoaError(.fileReadUnknown) }
+      print("PASS translation availability, error guidance and target filtering")
+    }
+  }
+}
+
 
 extension MainPanel {
   // Drive AppKit's row action, including hit testing and tracking through mouse-up.

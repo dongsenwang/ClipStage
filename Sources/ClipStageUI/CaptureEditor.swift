@@ -245,6 +245,28 @@ import Vision
     activeRequest?.cancel()
     recognition?.cancel()
   }
+  private func presentTranslationGuide(_ state: CaptureTranslation, source: String) {
+    guard isVisible, !Task.isCancelled else { return }
+    let alert = NSAlert()
+    alert.messageText = L("翻译")
+    switch state {
+    case .needsDownload:
+      alert.informativeText = L("请前往「系统设置 → 通用 → 语言与地区 → 翻译语言」，下载原文和目标语言后重试。")
+    case .unsupported:
+      alert.informativeText = L("系统不支持当前语言组合。请在 ClipStage 设置的「截图」中更换翻译目标。")
+    case .legacy:
+      alert.informativeText = L("翻译需要 macOS 26 和已安装的语言包")
+    case .failed:
+      alert.informativeText = L("翻译暂时不可用，请稍后重试或复制原文。")
+    case .installed: return
+    }
+    alert.addButton(withTitle: L("完成"))
+    alert.addButton(withTitle: L("复制原文"))
+    alert.beginSheetModal(for: self) { [weak self] response in
+      guard response == .alertSecondButtonReturn, let self else { return }
+      PasteboardWriter.copyRecognitionResult(source, to: self.board)
+    }
+  }
   func recognize(_ translate: Bool) {
     guard recognition == nil else { return }
     status.stringValue = L("正在识别…")
@@ -267,20 +289,30 @@ import Vision
         guard isVisible else { return }
         var result = source
         if translate && !source.isEmpty {
-          if #available(macOS 26.0, *) {
-            let language = NLLanguageRecognizer.dominantLanguage(for: source)?.rawValue ?? "en"
-            let target = CaptureLanguages.target(defaults, source: language)
-            if target != language {
-              let session = TranslationSession(
-                installedSource: .init(identifier: language),
-                target: .init(identifier: target))
-              result = try await session.translate(source).targetText
+          guard let language = NLLanguageRecognizer.dominantLanguage(for: source)?.rawValue else {
+            presentTranslationGuide(.unsupported, source: source)
+            return
+          }
+          let target = CaptureLanguages.target(defaults, source: language)
+          if target != language {
+            let state = await CaptureTranslation.check(source: language, target: target)
+            guard isVisible, !Task.isCancelled else { return }
+            guard state == .installed, #available(macOS 26, *) else {
+              presentTranslationGuide(state, source: source)
+              return
             }
-          } else {
-            result = L("翻译需要 macOS 26 和已安装的语言包") + "\n\n" + source
+            do {
+              let session = TranslationSession(installedSource: .init(identifier: language),
+                                               target: .init(identifier: target))
+              result = try await session.translate(source).targetText
+            } catch {
+              if error is CancellationError || TranslationError.alreadyCancelled ~= error { return }
+              presentTranslationGuide(CaptureTranslation.failure(error), source: source)
+              return
+            }
           }
         }
-        guard isVisible else { return }
+        guard isVisible, !Task.isCancelled else { return }
         let alert = NSAlert()
         alert.messageText = L(translate ? "翻译" : "提取文字")
         let area = NSTextView.scrollableTextView()

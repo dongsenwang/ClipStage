@@ -63,3 +63,9 @@ v4 迁移不合并旧行。后台每批最多处理 8 条，以 kv 中的 conten
 单资产上限 20 MiB，单次复制的资产合计上限 50 MiB。有效数据库页达到 200 MiB 时数据页提示，写入后若超过 500 MiB，在同一事务内腾出空间。若仍不足，撤销本次写入和关联淘汰。拒收日志仅记录原因类别。有效页占用不包含空闲页、WAL 和缩略图，不等同于磁盘文件总大小。日常写入不执行 VACUUM。
 
 UserDefaults 键为 `storageGuard`、`recordLimit`、`assetLimitMiB`、`entryLimitMiB`、`softLimitMiB` 和 `hardLimitMiB`。数值设为 0 单独停用对应限制。生产保留规则由 Store.applyRetention 的 SQL 决定，RetentionPolicy.decide 已标记弃用，仅用于独立比对。累计 182 项隔离检查，含 39/40/41 条边界、置顶保护、拒收回滚及小阈值容量验证。未使用真实剪贴板数据库。
+
+## 0.2.5 第五批本地开发验证（2026-12-16）
+
+截图翻译在 macOS 26 及以上先查询语言组合。已安装时翻译，缺包时引导前往「系统设置 → 通用 → 语言与地区 → 翻译语言」，不支持时提示更换目标。可用「复制原文」保留识别结果。目标菜单按系统支持列表过滤，尚未下载的语言仍可选择。参见 [Apple 离线翻译说明](https://support.apple.com/zh-cn/guide/mac-help/mchldd8b3c15/mac)。
+
+Store 在创建表、索引和添加列前检查现有结构。隔离测试模拟 v1、含 preview 的 v2 和含 contentHash 的 v4 缺失迁移记录，验证重复打开后原行与资产仍可读。累计 185 项检查。应用自测另验证翻译状态、错误映射与目标过滤，未实际下载语言包或验证真实翻译服务。此批未包含在 e346836 的已安装 Preview 中。

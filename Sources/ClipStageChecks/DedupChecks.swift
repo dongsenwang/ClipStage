@@ -16,6 +16,25 @@ import GRDB
     let text = payload("text", [plain])
     let rich = payload("rtf", [rtf])
     let web = payload("html", [html])
+    for version in ["v1", "v2-preview", "v4-content-hash"] {
+        let url = dir.appendingPathComponent("untracked-" + version)
+        let db = try DatabaseQueue(path: url.path)
+        try Store.migrator.migrate(db, upTo: version)
+        try db.write { db in
+            try db.execute(sql: "INSERT INTO clip(id,kind,title,text,createdAt,lastCopiedAt,fingerprint) VALUES('old','text','hello','hello',1,1,?)",
+                           arguments: [text.fingerprint])
+            try db.execute(sql: "INSERT INTO asset VALUES('old',?,?)", arguments: [plain.0,plain.1])
+            if version != "v1" { try db.execute(sql: "UPDATE clip SET preview='preserved'") }
+            try db.execute(sql: "DROP TABLE grdb_migrations")
+        }
+        try db.close()
+        let migrated = try Store(databaseURL: url)
+        let reopened = try Store(databaseURL: url)
+        let row = try text.save(reopened, source: nil)
+        check(try row.id == "old" && row.copyCount == 2 && row.preview == (version == "v1" ? nil : "preserved")
+            && migrated.activeClips(limit: 10).count == 1 && migrated.assets(for: row.id).first?.1 == plain.1,
+            version + " 无迁移记录重复打开保留原数据")
+    }
     for version in ["v1", "v2-preview", "v3-active-index"] {
         let url = dir.appendingPathComponent(version)
         let db = try DatabaseQueue(path: url.path)
