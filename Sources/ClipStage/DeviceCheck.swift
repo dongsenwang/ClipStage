@@ -102,7 +102,7 @@
         let suite = UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
         defer { prefs.removePersistentDomain(forName: suite) }
-        let session = Session(store, input, prefs)
+        let session = Session(store, input, prefs, domain: suite)
         #if STORE_BUILD
           let sample = "ClipStage Sandbox QA"
           input.clearContents()
