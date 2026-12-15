@@ -158,3 +158,7 @@ codesign --verify --strict --verbose=2 /Applications/ClipStage.app
 首次查询可共享内容超过 15 秒会释放截图入口，中断后丢弃迟到结果。重置会取消排队的截图任务。系统 PNG 编码调用返回后才能响应取消，随后按 1 MiB 分块检查指纹计算是否已取消。长图到达 5 分钟时提示是否保留已拼接部分。系统授权挂起、睡眠唤醒和五分钟弹窗仍待真机验收。
 
 A3 延后拆分，Release 自测依赖 DesignChecks 中的交互与渲染夹具。
+
+## 0.2.5 第三批验证（2026-12-15）
+
+独立复核通过 133 项检查，Debug、DEVICE_CHECK Release 和普通 Release 均构建成功。Debug 和 Release 渲染自测验证了历史多选、右键菜单、反选及预览窗透明度。真实鼠标事件及跨屏拖动仍需人工验收。
