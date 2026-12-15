@@ -17,7 +17,8 @@ import ScreenCaptureKit
   private var detectedID: CGWindowID?
   private var loadingID: CGWindowID?
   var hover: Task<Void, Never>?
-  var running = false
+  private var captureTask: Task<Void, Never>?
+  private var queryTimeout: Task<Void, Never>?
   private var editor: CaptureEditor?
   private var recorder: ScrollRecorder?
   var longMode = false
@@ -40,7 +41,7 @@ import ScreenCaptureKit
       editor.makeKeyAndOrderFront(nil)
       return
     }
-    guard !running else { return }
+    guard captureTask == nil else { return }
     longMode = scrolling
     if !overlays.isEmpty {
       windowMode = window
@@ -49,20 +50,33 @@ import ScreenCaptureKit
       return
     }
     target = NSWorkspace.shared.frontmostApplication
-    running = true
     windowMode = window
-    Task {
-      defer { running = false }
+    // A permission query may outlive cancellation. Release the slot independently.
+    queryTimeout = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(15)) } catch { return }
+      guard !Task.isCancelled, let self else { return }
+      cancel()
+      failure(URLError(.timedOut))
+    }
+    captureTask = Task { [weak self] in
       do {
-        content = try await SCShareableContent.excludingDesktopWindows(
+        try Task.checkCancellation()
+        let source = try await SCShareableContent.excludingDesktopWindows(
           true, onScreenWindowsOnly: true)
+        guard !Task.isCancelled, let self else { return }
+        clearCapture()
+        content = source
         orderWindows()
         overlays = NSScreen.screens.map { CaptureOverlay($0, self) }
         overlays.forEach { $0.orderFrontRegardless() }
         (overlays.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? overlays.first)?
           .makeKey()
         move()
-      } catch { failure(error) }
+      } catch {
+        guard !Task.isCancelled, let self else { return }
+        cancel()
+        failure(error)
+      }
     }
   }
   package func verifyOverlay(_ render: (NSWindow, String) throws -> Void) throws {
@@ -260,7 +274,14 @@ import ScreenCaptureKit
     highlight = nil
     redraw()
   }
+  private func clearCapture() {
+    queryTimeout?.cancel()
+    queryTimeout = nil
+    captureTask = nil
+  }
   func cancel() {
+    captureTask?.cancel()
+    clearCapture()
     hover?.cancel()
     hover = nil
     pendingClick = false
@@ -353,18 +374,23 @@ import ScreenCaptureKit
       startLong(region, isolated)
       return
     }
-    running = true
-    Task {
-      defer { running = false }
+    captureTask = Task { [weak self] in
       do {
+        try Task.checkCancellation()
         let image: CGImage
         if win != nil, let isolated {
           image = try await isolated()
         } else {
           image = try await ScreenCapture.capture(region, window: nil, content: source)
         }
+        guard !Task.isCancelled, let self else { return }
+        clearCapture()
         edit(image, region: region, sample: isolated)
-      } catch { failure(error) }
+      } catch {
+        guard !Task.isCancelled, let self else { return }
+        cancel()
+        failure(error)
+      }
     }
   }
 }

@@ -124,12 +124,13 @@ import ClipStageKit
             status.stringValue = L("已达长度上限")
             stopRequested = true
           }
-          if start.duration(to: .now) > .seconds(300) {
+          let timedOut = start.duration(to: .now) >= .seconds(300)
+          if timedOut {
             stopRequested = true
             status.stringValue = L("已达时长上限")
           }
           if stopRequested {
-            if state == .uncertain || state == .limit {
+            if timedOut || state == .uncertain || state == .limit {
               let warning = NSAlert()
               warning.messageText = L("仅保留已成功拼接的部分？")
               warning.informativeText = status.stringValue

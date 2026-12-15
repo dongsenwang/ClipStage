@@ -7,6 +7,18 @@ import ImageIO
 package typealias ClipPayload = ClipStageCore.ClipPayload
 
 extension ClipStageCore.ClipPayload {
+    package static func encodeScreenshot(_ image: CGImage) async throws -> (Self, String) {
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let payload = try Self.image(image)
+            let digest = try Fingerprint.digest(assets: payload.assets) { try Task.checkCancellation() }
+            return (payload, digest)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
+    }
+
     package static func image(_ image: CGImage) throws -> Self {
         guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw CocoaError(.fileWriteUnknown)

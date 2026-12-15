@@ -142,7 +142,7 @@ import ScreenCaptureKit
         settings.changed = { [weak self] in self?.configure() }
         settings.reset = { [weak self] in
             guard let self else { return }
-            encoding?.cancel()
+            cancelEncodings()
             stages.closeAll()
             if board.name == .general, LoginItem.isEnabled { do { try LoginItem.set(false) } catch { report(error) } }
             preferenceDomain.reset()
@@ -175,7 +175,13 @@ import ScreenCaptureKit
     let menu = NSMenu()
     var suspended = Set<Int>()
     var maintenance: Task<Void, Never>?
-    var encoding: Task<Void, Never>?
+    private var encoding: Task<Void, Never>?
+    private var pendingEncodings = [UUID: Task<Void, Never>]()
+    private func cancelEncodings() {
+        // Cancel even tasks whose queue wait has not started yet.
+        for task in pendingEncodings.values { task.cancel() }
+        copyBatch = nil
+    }
     // Each queue shares an expected generation only until an external writer intervenes.
     final class CaptureBatch {
         var expected: Int
@@ -405,6 +411,12 @@ import ScreenCaptureKit
             board.setString("external",forType:.string)
             try drain()
             guard board.string(forType:.string) == "external" else {throw CocoaError(.fileReadUnknown)}
+            screenshot(first, pin: false)
+            screenshot(second, pin: false)
+            cancelEncodings()
+            try drain()
+            guard board.string(forType: .string) == "external" else { throw CocoaError(.fileWriteUnknown) }
+            print("PASS cancelled encoding queue preserves board")
             print("PASS two queued screenshots, external change preserved")
         }
         print("PASS menu, isolated poll → database → panel → stage, seven preferences pages")
@@ -517,14 +529,13 @@ import ScreenCaptureKit
         if let current = copyBatch, current.expected == generation { batch = current }
         else { batch = CaptureBatch(generation); copyBatch = batch }
         let previous = encoding
-        encoding = Task { [weak self] in
+        let id = UUID()
+        let task = Task { [weak self] in
+            defer { self?.pendingEncodings[id] = nil }
             await previous?.value
             guard let self, !Task.isCancelled else { return }
             do {
-                let (payload, digest) = try await Task.detached(priority: .userInitiated) {
-                    let payload = try ClipPayload.image(image)
-                    return (payload, payload.fingerprint)
-                }.value
+                let (payload, digest) = try await ClipPayload.encodeScreenshot(image)
                 guard !Task.isCancelled else { return }
                 let row = try payload.save(store, source: Bundle.main.bundleIdentifier, digest: digest)
                 schedule()
@@ -537,8 +548,12 @@ import ScreenCaptureKit
                 if board.name != .general { return }
                 notice.present(payload, stage: stage, copied: copy)
                 if let png = payload.assets.first?.1 { try ExportFolder.save(png, defaults: defaults) }
-            } catch { report(error) }
+            } catch is CancellationError {
+                return
+            } catch { if !Task.isCancelled { report(error) } }
         }
+        encoding = task
+        pendingEncodings[id] = task
     }
     @objc func click() {
         if NSApp.currentEvent?.type == .rightMouseUp, let button = item.button {
