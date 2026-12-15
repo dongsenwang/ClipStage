@@ -137,8 +137,12 @@ import ScreenCaptureKit
         if let preferences { return preferences }
         let settings = SettingsWindow(store: store, defaults: defaults, shortcuts: shortcuts)
         settings.useBoard(board)
-        settings.openHistory = { [weak self] in self?.panel.toggle() }
+        settings.openHistory = { [weak self] in
+            guard let panel = self?.panel else { return }
+            if panel.isVisible { panel.makeKeyAndOrderFront(nil) } else { panel.toggle() }
+        }
         settings.didChooseLanguage = { [weak self] in self?.refreshLanguage() }
+        settings.increasedLimit = { [weak self] in self?.configure(refill: true) }
         settings.changed = { [weak self] in self?.configure() }
         settings.reset = { [weak self] in
             guard let self else { return }
@@ -378,7 +382,11 @@ import ScreenCaptureKit
             guard !defaults.bool(forKey: "resetProbe") else { throw CocoaError(.fileWriteUnknown) }
             print("PASS isolated settings reset")
         }
-        settings.close()
+        settings.show(0)
+        settings.historyButton.performClick(nil)
+        guard !settings.isVisible, panel.isVisible else { throw CocoaError(.fileReadUnknown) }
+        panel.close()
+        print("PASS settings return to history")
         if CommandLine.arguments.contains("--render") {
             try capture.verifyOverlay(render)
             try panel.exerciseDesign(render)
@@ -421,7 +429,8 @@ import ScreenCaptureKit
         }
         print("PASS menu, isolated poll → database → panel → stage, seven preferences pages")
     }
-    func configure() {
+    func configure(refill: Bool = false) {
+        let oldLimit = limit
         limit = min(100, max(5, defaults.integer(forKey: "limit")))
         days = min(30, max(1, defaults.integer(forKey: "days")))
         history?.limit = limit
@@ -441,7 +450,7 @@ import ScreenCaptureKit
         poller.restart()
         poller.patterns = defaults.stringArray(forKey: "patterns") ?? []
         item.isVisible = defaults.bool(forKey: "menu")
-        retainHistory()
+        retainHistory(refill: refill && limit > oldLimit)
     }
     func editCommands() {
         let edit = NSMenu()
@@ -516,9 +525,9 @@ import ScreenCaptureKit
             self?.retainHistory(clean: false)
         }
     }
-    func retainHistory(clean: Bool = true) {
+    func retainHistory(clean: Bool = true, refill: Bool = false) {
         do {
-            try store.applyRetention(activeCount: limit, days: days)
+            try store.applyRetention(activeCount: limit, days: days, refill: refill)
             if clean { try store.removeOrphans() }
             if let history, history.isVisible { history.reload(ifChanged:true) }
         } catch { report(error) }

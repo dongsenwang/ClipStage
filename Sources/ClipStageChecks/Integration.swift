@@ -247,6 +247,11 @@ import ClipStageStore
   try store.applyRetention()
   let rows = try store.activeClips(limit: 999)
   check(rows.count == 21 && rows.first?.id == pin.id, "再写 40 条后置顶不占名额")
+  try store.applyRetention(activeCount: 5)
+  try store.applyRetention(activeCount: 20)
+  check(try store.activeClips(limit: 100).count == 6, "普通维护不召回记录")
+  try store.applyRetention(activeCount: 20, refill: true)
+  check(try store.activeClips(limit: 100) == rows, "扩容按复制时间召回且置顶不占名额")
   try store.demoteToRecord([pin.id, rows[1].id])
   let moved = try store.recordClips().filter { $0.id == pin.id || $0.id == rows[1].id }
   check(moved.count == 2 && moved.allSatisfy { !$0.pinned && $0.deletedAt != nil }
@@ -256,6 +261,9 @@ import ClipStageStore
     revived.id == pin.id && revived.copyCount == 2 && revived.deletedAt == nil && !revived.pinned,
     "删除置顶后重新复制复活"
   )
+  try store.applyRetention(activeCount: 5)
+  try store.applyRetention(activeCount: 20, now: Date().addingTimeInterval(4 * 86400), refill: true)
+  check(try store.recordCount() == 0 && store.activeClips(limit: 100).count == 5, "扩容不召回过期记录")
 }
 func itemWithPNG(_ data: Data) -> NSPasteboardItem {
   let o = NSPasteboardItem()

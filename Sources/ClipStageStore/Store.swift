@@ -198,7 +198,7 @@ package final class Store {
     }
 
     /// 保留策略落库：活跃 20（新→旧），其余 3 天内留在记录，超期物理删除；置顶豁免。
-    package func applyRetention(activeCount: Int = 20, days: Int = 3, now: Date = Date()) throws {
+    package func applyRetention(activeCount: Int = 20, days: Int = 3, now: Date = Date(), refill: Bool = false) throws {
         let policy = RetentionPolicy(activeCount: activeCount, recordRetentionDays: days, now: now)
         let nowTS = now.timeIntervalSince1970
         let cutoff = policy.cutoff.timeIntervalSince1970
@@ -213,6 +213,14 @@ package final class Store {
                 DELETE FROM asset WHERE clipId IN (SELECT id FROM clip WHERE pinned = 0 AND deletedAt < ?)
                 """, arguments: [cutoff])
             try db.execute(sql: "DELETE FROM clip WHERE pinned = 0 AND deletedAt < ?", arguments: [cutoff])
+            if refill {
+                try db.execute(sql: """
+                    UPDATE clip SET deletedAt = NULL WHERE rowid IN (
+                      SELECT rowid FROM clip WHERE pinned = 0 AND deletedAt >= ?
+                      ORDER BY lastCopiedAt DESC, rowid DESC
+                      LIMIT MAX(0, ? - (SELECT COUNT(*) FROM clip WHERE pinned = 0 AND deletedAt IS NULL)))
+                    """, arguments: [cutoff, policy.activeLimit])
+            }
         }
     }
 

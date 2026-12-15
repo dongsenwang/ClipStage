@@ -18,6 +18,11 @@ import ClipStageStore
   var monitor: Any?
   var conflictIndex: Int?
   var shortcutIssue = ""
+  package var increasedLimit: () -> Void = {}
+  package lazy var historyButton = Button("返回主面板") { [weak self] in
+    self?.close()
+    self?.openHistory()
+  }
   package var openHistory: () -> Void = {}
   var board: NSPasteboard = .general
   package func useBoard(_ board: NSPasteboard) { self.board = board }
@@ -179,8 +184,9 @@ import ClipStageStore
   }
   @objc func slide(_ s: NSSlider) {
     guard let key = s.identifier?.rawValue else { return }
+    let increase = key == "limit" && Int(s.doubleValue.rounded()) > defaults.integer(forKey: key)
     defaults.set(key == "opacity" ? s.doubleValue : s.doubleValue.rounded(), forKey: key)
-    changed()
+    if increase { increasedLimit() } else { changed() }
     refresh()
   }
   func login() -> NSView {
@@ -326,10 +332,7 @@ import ClipStageStore
         "command", "快捷键", shortcuts.conflicts.isEmpty ? "全局热键 · 无需授权" : "快捷键冲突",
         Button("快捷键") { [weak self] in self?.show(1) }))
     rows.append(login())
-    let start = Button("打开历史") { [weak self] in
-      self?.close()
-      self?.openHistory()
-    }
+    let start = historyButton
     start.bezelColor = .controlAccentColor
     start.controlSize = .large
     let bar = stack([Button("稍后再说") { [weak self] in self?.close() }, flexibleGap(), start])
@@ -338,6 +341,8 @@ import ClipStageStore
     return rows
   }
   func refresh() {
+    historyButton.removeFromSuperview()
+    historyButton.title = L("返回主面板")
     title = L(Self.pages[page])
     toolbar?.selectedItemIdentifier = .init(Self.pages[page])
     var views = [NSView]()

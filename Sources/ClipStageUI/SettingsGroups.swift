@@ -81,6 +81,11 @@ extension SettingsWindow {
       blocks += [card(Array(rows.dropLast())), rows.last!]
     default: blocks.append(card(rows))
     }
+    if page != 6 {
+      let footer = stack([flexibleGap(), historyButton])
+      footer.widthAnchor.constraint(equalToConstant: 600).isActive = true
+      blocks.append(footer)
+    }
     let body = stack(blocks, vertical: true)
     body.spacing = 13
     body.translatesAutoresizingMaskIntoConstraints = false
