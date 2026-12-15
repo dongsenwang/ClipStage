@@ -33,7 +33,7 @@ package final class Store {
         try Self.migrator.migrate(db)
     }
 
-    static let migrator: DatabaseMigrator = {
+    package static let migrator: DatabaseMigrator = {
         var m = DatabaseMigrator()
         m.registerMigration("v1") { db in
             try db.execute(sql: """
@@ -72,6 +72,12 @@ package final class Store {
         }
         m.registerMigration("v3-active-index") { db in
             try db.execute(sql: "CREATE INDEX clip_active ON clip(lastCopiedAt) WHERE pinned = 0 AND deletedAt IS NULL")
+        }
+        m.registerMigration("v4-content-hash") { db in
+            try db.execute(sql: """
+                ALTER TABLE clip ADD COLUMN contentHash TEXT;
+                CREATE INDEX clip_content ON clip(contentHash) WHERE contentHash IS NOT NULL;
+                """)
         }
         return m
     }()
@@ -113,23 +119,48 @@ package final class Store {
 
     // MARK: - Mutations
 
+    // An exact hit needs no decoding. Ingest rechecks inside its write transaction.
+    package func repeatExact(_ fingerprint: String) throws -> ClipRow? {
+        try db.write { db in
+            try Self.repeatExact(db, fingerprint, Date().timeIntervalSince1970)
+        }
+    }
+
+    private static func repeatExact(_ db: Database, _ fingerprint: String, _ now: Double) throws -> ClipRow? {
+        guard let id = try String.fetchOne(db, sql: "SELECT id FROM clip WHERE fingerprint = ?", arguments: [fingerprint])
+        else { return nil }
+        try db.execute(sql: "UPDATE clip SET lastCopiedAt = ?, copyCount = copyCount + 1, deletedAt = NULL WHERE id = ?",
+                       arguments: [now, id])
+        return try fetch(db, id)
+    }
+
     /// 记录一次复制；同指纹则累加次数并顶到最前。
     @discardableResult
     package func ingest(kind: String, title: String, preview: String? = nil, text: String?, assets: [(String, Data)],
-                fingerprint: String, sourceBundle: String?) throws -> ClipRow {
-        let now = Date().timeIntervalSince1970
-        return try db.write { db in
-            let clipId = UUID().uuidString
-            if let row = try Row.fetchOne(db, sql: "SELECT id FROM clip WHERE fingerprint = ?", arguments: [fingerprint]) {
-                let existing: String = row["id"]
-                try db.execute(sql: "UPDATE clip SET lastCopiedAt = ?, copyCount = copyCount + 1, deletedAt = NULL WHERE id = ?",
-                               arguments: [now, existing])
-                return try Self.fetch(db, existing)
+                fingerprint: String, sourceBundle: String?, contentHash: String?, smart: Bool) throws -> ClipRow {
+        try db.write { db in
+            let now = Date().timeIntervalSince1970
+            if let exact = try Self.repeatExact(db, fingerprint, now) { return exact }
+            let clipId: String
+            if smart, let contentHash, let existing = try String.fetchOne(db, sql: """
+                SELECT id FROM clip WHERE contentHash = ?
+                ORDER BY deletedAt IS NULL DESC, lastCopiedAt DESC, rowid DESC LIMIT 1
+                """, arguments: [contentHash]) {
+                // Keep identity and pin, replace the entire representation atomically.
+                clipId = existing
+                try db.execute(sql: """
+                    UPDATE clip SET kind=?, title=?, preview=?, text=?, fingerprint=?, sourceBundle=?,
+                      lastCopiedAt=?, copyCount=copyCount+1, deletedAt=NULL WHERE id=?
+                    """, arguments: [kind, title, preview, text, fingerprint, sourceBundle, now, existing])
+                try db.execute(sql: "DELETE FROM asset WHERE clipId=?", arguments: [existing])
+            } else {
+                clipId = UUID().uuidString
+                try db.execute(sql: """
+                    INSERT INTO clip(id, kind, title, preview, text, createdAt, lastCopiedAt, copyCount,
+                                     pinned, fingerprint, sourceBundle, contentHash)
+                    VALUES(?,?,?,?,?,?,?,1,0,?,?,?)
+                    """, arguments: [clipId, kind, title, preview, text, now, now, fingerprint, sourceBundle, contentHash])
             }
-            try db.execute(sql: """
-                INSERT INTO clip(id, kind, title, preview, text, createdAt, lastCopiedAt, copyCount, pinned, fingerprint, sourceBundle)
-                VALUES(?,?,?,?,?,?,?,1,0,?,?)
-                """, arguments: [clipId, kind, title, preview, text, now, now, fingerprint, sourceBundle])
             for (type, data) in assets {
                 try db.execute(sql: "INSERT OR REPLACE INTO asset(clipId, type, data) VALUES(?,?,?)",
                                arguments: [clipId, type, data])
@@ -177,6 +208,7 @@ package final class Store {
 
     package func clearRecords() throws {
         try db.write { db in
+            try db.execute(sql: "DELETE FROM kv WHERE key = 'contentHash.v1'")
             try db.execute(sql: "DELETE FROM asset WHERE clipId IN (SELECT id FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0)")
             try db.execute(sql: "DELETE FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0")
         }

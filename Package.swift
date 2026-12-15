@@ -26,7 +26,7 @@ import PackageDescription
             .executableTarget(name: "ClipStage", dependencies: ["ClipStageUI", "ClipStageKit", "ClipStageStore"]),
             .executableTarget(
                 name: "ClipStageChecks",
-                dependencies: ["ClipStageCore", "ClipStageStore", "ClipStageKit"]),
+                dependencies: ["ClipStageCore", "ClipStageStore", "ClipStageKit", .product(name: "GRDB", package: "GRDB.swift")]),
         ]
     )
 

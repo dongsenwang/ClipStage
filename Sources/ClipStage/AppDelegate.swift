@@ -179,10 +179,13 @@ import ScreenCaptureKit
     let menu = NSMenu()
     var suspended = Set<Int>()
     var maintenance: Task<Void, Never>?
+    private var pendingCopies = [UUID: Task<Void, Never>]()
+    private var latestCopy: Task<Void, Never>?
     private var encoding: Task<Void, Never>?
     private var pendingEncodings = [UUID: Task<Void, Never>]()
     private func cancelEncodings() {
         // Cancel even tasks whose queue wait has not started yet.
+        for task in pendingCopies.values { task.cancel() }
         for task in pendingEncodings.values { task.cancel() }
         copyBatch = nil
     }
@@ -202,7 +205,7 @@ import ScreenCaptureKit
         super.init()
         Language.load(defaults)
         defaults.register(defaults: [
-            "limit": 20, "days": 3, "autoStage": true, "autoCopy": true, "menu": true, "opacity": 1.0,
+            "smartDedup": true, "limit": 20, "days": 3, "autoStage": true, "autoCopy": true, "menu": true, "opacity": 1.0,
             "type0": true, "type1": true, "type2": true, "type3": true, "type4": true,
             "ignored": [
                 "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
@@ -212,8 +215,26 @@ import ScreenCaptureKit
         shortcuts.execute = { [weak self] i in self?.perform(i) }
         poller.onCopy = { [weak self] payload, source in
             guard let self else { return }
+            let smart = defaults.bool(forKey: "smartDedup")
+            if board.name == .general && (!pendingCopies.isEmpty || payload.kind != "text" || payload.assets.contains(where: { $0.1.count > 65536 })) {
+                let predecessor = latestCopy
+                let id = UUID()
+                let task = Task { [weak self] in
+                    defer { self?.pendingCopies[id] = nil }
+                    await predecessor?.value
+                    guard let self, !Task.isCancelled else { return }
+                    do {
+                        _ = try await payload.savePrepared(self.store, source: source, smart: smart)
+                        self.schedule()
+                    } catch is CancellationError { return }
+                    catch { report(error) }
+                }
+                pendingCopies[id] = task
+                latestCopy = task
+                return
+            }
             do {
-                _ = try payload.save(store, source: source)
+                _ = try payload.save(store, source: source, smart: smart)
                 schedule()
             } catch { report(error) }
         }
@@ -477,6 +498,19 @@ import ScreenCaptureKit
         NSApp.mainMenu = main
     }
     func start() {
+        if board.name == .general {
+            Task.detached(priority: .utility) { [store] in
+                do {
+                    while try store.backfillBatch(hash: { $0.contentHash }) {
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    NSLog("ClipStage: content hash backfill interrupted; will resume on next launch")
+                }
+            }
+        }
         editCommands()
         NotificationCenter.default.addObserver(
             self, selector: #selector(localeChanged(_:)), name: NSLocale.currentLocaleDidChangeNotification,
@@ -557,7 +591,7 @@ import ScreenCaptureKit
             do {
                 let (payload, digest) = try await ClipPayload.encodeScreenshot(image)
                 guard !Task.isCancelled else { return }
-                let row = try payload.save(store, source: Bundle.main.bundleIdentifier, digest: digest)
+                let row = try await payload.savePrepared(store, source: Bundle.main.bundleIdentifier, digest: digest, smart: defaults.bool(forKey: "smartDedup"))
                 schedule()
                 let stage = pin || defaults.bool(forKey: "autoStage") ? stages.show(row) : nil
                 let copy = defaults.bool(forKey: "autoCopy") && batch.expected == board.changeCount

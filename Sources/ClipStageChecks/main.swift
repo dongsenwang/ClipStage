@@ -1,4 +1,5 @@
 import ClipStageStore
+import ClipStageKit
 import Foundation
 import ClipStageCore
 
@@ -93,9 +94,7 @@ func checkDatabase() throws {
     func insert(_ i: Int) throws -> ClipRow {
         let text = "item-\(i)"
         let data = Data(repeating: UInt8(i), count: 32768)
-        return try store.ingest(kind: "image", title: text, text: nil, assets: [("public.png", data)],
-                                fingerprint: Fingerprint.digest(types: ["public.png"], payload: data),
-                                sourceBundle: nil)
+        return try ClipPayload(kind: "image", text: text, assets: [("public.png", data)]).save(store, source: nil)
     }
     let rows = try (0..<25).map(insert)
     let duplicate = try insert(3)
@@ -127,6 +126,7 @@ func checkDatabase() throws {
     try store.applyRetention(now: cutoff.addingTimeInterval(86400))
     check(try counts(0, 0), "第四天清理全部过期记录")
 }
+do { try checkContentDedup() } catch { check(false, "内容去重测试异常：\(error)") }
 do { try checkDatabase() } catch { check(false, "数据库自检异常：\(error)") }
 
 do { try integration() } catch { check(false,"集成测试异常：\(error)") }

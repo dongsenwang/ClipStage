@@ -398,6 +398,7 @@ import ClipStageStore
     case 3:
       views = [
         intervalChoice(),
+        preference("square.on.square", "smartDedup", "跨应用智能去重"),
         preference("pause.circle", "paused", "暂停采集"),
         preference("leaf", "textOnly", "轻量常驻 · 后台仅采集纯文本"),
         stack(
