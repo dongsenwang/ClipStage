@@ -66,6 +66,21 @@ check(Fingerprint.digest(types: ["a", "b"], payload: payload) == expected, "落�
 check(Fingerprint.digest(types: ["a", "b"], payload: Data("abd".utf8)) != expected, "内容变化产生新指纹")
 
 // 对真实 SQLite 文件执行破坏性用例，任何情况下都不打开正式库。
+let unordered = [("b", Data("yz".utf8)), ("a", Data("x".utf8))]
+let vector = "626e189c8539bb8ad76a608cfc82bc686048e4117faa8d1e140040206905fa20"
+check(Fingerprint.digest(assets: unordered) == vector && Fingerprint.digest(assets: unordered.reversed()) == vector, "乱序多资产固定指纹")
+var checkpoints = 0
+do {
+    _ = try Fingerprint.digest(assets: [("png", Data(count: 3 << 20))]) {
+        checkpoints += 1
+        if checkpoints == 3 { throw CancellationError() }
+    }
+    check(false, "指纹应中途取消")
+} catch { check(error is CancellationError && checkpoints == 3, "大图指纹分块取消") }
+let plain = "public.utf8-plain-text"
+check(ClipClassifier.classify([.init(types: [plain], plainText: "test")], enabled: [plain], ignoreRegexps: ["[", "^test$"]) == .ignore(reason: "regexp"), "非法正则不阻断后续规则")
+check(ClipClassifier.classify([.init(types: ["public.png"])], enabled: ["public.png"], ignoreRegexps: [".*"]) == .accept(types: ["public.png"]), "无文本时不匹配正则")
+
 func checkDatabase() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,

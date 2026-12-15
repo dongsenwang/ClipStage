@@ -70,9 +70,14 @@ public enum ClipClassifier {
 
         guard hasPersistable, !merged.isEmpty else { return .ignore(reason: "no-enabled-type") }
 
-        for pattern in ignoreRegexps {
-            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
-            let text = items.compactMap(\.plainText).joined(separator: "\n")
+        let strings = items.compactMap(\.plainText)
+        guard !strings.isEmpty else { return .accept(types: merged) }
+        let text = strings.joined(separator: "\n")
+        for (index, pattern) in ignoreRegexps.enumerated() {
+            guard let re = try? NSRegularExpression(pattern: pattern) else {
+                NSLog("ClipStage: invalid plain-text ignore regex at rule %d", index + 1)
+                continue
+            }
             if re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
                 return .ignore(reason: "regexp")
             }

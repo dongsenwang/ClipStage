@@ -398,7 +398,7 @@ import ClipStageStore
             toggle("type\($0.offset)", $0.element)
           }),
         editor("ignored", "忽略应用 ID（每行一个）"),
-        editor("patterns", "忽略正则（每行一个）"),
+        editor("patterns", "忽略正则仅对纯文本生效（每行一个）"),
       ]
     case 4:
       views = [

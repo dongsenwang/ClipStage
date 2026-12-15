@@ -30,7 +30,7 @@
 "快捷键" = "Shortcuts";
 "快捷键冲突" = "Shortcut in use";
 "忽略应用 ID（每行一个）" = "Ignored bundle IDs (one per line)";
-"忽略正则（每行一个）" = "Ignored patterns (one per line)";
+"忽略正则仅对纯文本生效（每行一个）" = "Ignore patterns for plain text only (one per line)";
 "截图" = "Capture";
 "截图后复制到剪贴板" = "Copy screenshots to clipboard";
 "截图后自动钉为对比层" = "Open screenshots as stages";
