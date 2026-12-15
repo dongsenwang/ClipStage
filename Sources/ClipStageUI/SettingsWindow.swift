@@ -35,13 +35,14 @@ import ClipStageStore
     self.store = store
     self.defaults = defaults
     super.init(
-      contentRect: .init(x: 0, y: 0, width: 640, height: 440), styleMask: [.titled, .closable],
+      contentRect: .init(x: 0, y: 0, width: 640, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
     let bar = NSToolbar(identifier: "preferences")
     bar.delegate = self
     bar.displayMode = .iconAndLabel
-    toolbarStyle = .preference
+    titleVisibility = .hidden
+    toolbarStyle = .unifiedCompact
     toolbar = bar
     center()
   }
@@ -62,6 +63,7 @@ import ClipStageStore
     guard let index = Self.pages.firstIndex(of: id.rawValue) else { return nil }
     let item = NSToolbarItem(itemIdentifier: id)
     item.label = L(id.rawValue)
+    item.toolTip = item.label
     item.image = NSImage(systemSymbolName: symbols[index], accessibilityDescription: item.label)
     item.target = self
     item.tag = index

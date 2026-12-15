@@ -252,10 +252,21 @@ import ScreenCaptureKit
         func render(_ window: NSWindow, _ name: String) throws {
             guard CommandLine.arguments.contains("--render"), let view = window.contentView else { return }
             view.layoutSubtreeIfNeeded()
+            if ["history", "mini-image", "stage-a", "editor", "image-viewer"].contains(name) || name.hasPrefix("settings-") {
+                for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                    guard let button = window.standardWindowButton(kind), button.isEnabled, !button.isHidden else {
+                        print("FAIL window buttons", name, kind.rawValue)
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                print("PASS window buttons", name)
+            }
             #if DEBUG || DEVICE_CHECK
             // PDFKit and Quick Look draw out of process or into composited layers.
             // Restrict capture to this synthetic test window. Never fall back to the desktop.
-            if ["files","files-viewer","quicklook-file"].contains(name), board.name != .general,
+            let chrome = CommandLine.arguments.contains("--window-chrome")
+                && ["history", "mini-image", "stage-a", "editor", "settings-0"].contains(name)
+            if chrome || ["files","files-viewer","quicklook-file"].contains(name), board.name != .general,
                window.isVisible, CGPreflightScreenCaptureAccess() {
                 var completed = false
                 let capture = Task { @MainActor in

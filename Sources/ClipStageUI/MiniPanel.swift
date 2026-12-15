@@ -21,7 +21,6 @@ import AppKit
     let expand = tool("arrow.up.left.and.arrow.down.right", "展开主面板") { [weak panel] in
       panel?.toggleMini()
     }
-    let close = tool("xmark", "关闭") { [weak panel] in panel?.close() }
     panel.hoverDetail.track(preview)
     preview.run = { [weak panel] in panel?.openViewer() }
     preview.setAccessibilityIdentifier("mini.preview")
@@ -37,7 +36,7 @@ import AppKit
     preview.lineBreakMode = .byWordWrapping
     preview.font = .preferredFont(forTextStyle: .body)
     position.textColor = Ink.muted
-    let bar = stack([previous, position, next, above, expand, close])
+    let bar = stack([previous, position, next, above, expand])
     bar.spacing = 4
     bar.frame = .init(x: 8, y: 6, width: 268, height: 30)
     addSubview(bar)
@@ -67,9 +66,10 @@ import AppKit
   required init?(coder: NSCoder) { nil }
   override func layout() {
     super.layout()
-    source.frame = .init(x: 12, y: bounds.height - 25, width: bounds.width - 24, height: 16)
+    source.lineBreakMode = .byTruncatingTail
+    source.frame = .init(x: 80, y: bounds.height - 27, width: bounds.width - 92, height: 16)
     separator.frame = .init(x: 0, y: 41, width: bounds.width, height: 0.5)
-    preview.frame = .init(x: 12, y: 50, width: bounds.width - 24, height: bounds.height - 82)
+    preview.frame = .init(x: 12, y: 50, width: bounds.width - 24, height: bounds.height - 90)
     files.frame = preview.frame
     excerpt.frame = preview.frame
   }

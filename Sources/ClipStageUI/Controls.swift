@@ -196,3 +196,16 @@ extension ClipRow {
       .contains { id.contains($0) }
   }
 }
+
+extension NSPanel {
+  static var clipPanelStyle: NSWindow.StyleMask {
+    [.nonactivatingPanel, .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+  }
+  func useCompactTitlebar(_ identifier: String) {
+    titleVisibility = .hidden
+    titlebarAppearsTransparent = true
+    toolbarStyle = .unifiedCompact
+    toolbar = NSToolbar(identifier: .init(identifier))
+    titlebarSeparatorStyle = .none
+  }
+}

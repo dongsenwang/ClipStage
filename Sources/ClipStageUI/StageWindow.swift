@@ -237,9 +237,7 @@ private final class Handle: NSView {
       contentRect: .init(
         x: 0, y: 0, width: viewer ? min(860, cursorScreen()?.visibleFrame.width ?? 860) : 640,
         height: viewer ? min(560, (cursorScreen()?.visibleFrame.height ?? 600) - 40) : 340),
-      styleMask: viewer
-        ? [.nonactivatingPanel, .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        : [.nonactivatingPanel, .resizable, .borderless], backing: .buffered,
+      styleMask: NSPanel.clipPanelStyle, backing: .buffered,
       defer: false)
     minSize = viewer ? .init(width: 410, height: 200) : .init(width: 520, height: 40)
     isReleasedWhenClosed = false
@@ -249,8 +247,7 @@ private final class Handle: NSView {
       viewer
       ? "ClipStage · "
         + L(row.kind == "files" ? "文件" : row.kind == "image" ? "图片" : row.isLink ? "链接" : "文本") : ""
-    titleVisibility = .hidden
-    titlebarAppearsTransparent = true
+    useCompactTitlebar(viewer ? "ClipStage.viewer" : "ClipStage.stage")
     isMovableByWindowBackground = true
     backgroundColor = .clear
     isOpaque = false
@@ -311,13 +308,12 @@ private final class Handle: NSView {
           tool("rectangle.split.2x1", "并排") { [weak self] in self?.pair(false) },
           tool("square.on.square", "叠加") { [weak self] in self?.pair(true) },
           slider, topButton, moreButton,
-          tool("xmark", "关闭对比层") { [weak self] in self?.close() },
         ])
     bar.spacing = 5
     bar.translatesAutoresizingMaskIntoConstraints = false
     handle.addSubview(bar)
     NSLayoutConstraint.activate([
-      bar.leadingAnchor.constraint(equalTo: handle.leadingAnchor, constant: viewer ? 80 : 14),
+      bar.leadingAnchor.constraint(equalTo: handle.leadingAnchor, constant: 80),
       bar.trailingAnchor.constraint(equalTo: handle.trailingAnchor, constant: -10),
       bar.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
     ])
@@ -328,9 +324,6 @@ private final class Handle: NSView {
     root.addSubview(scroll)
     root.addSubview(handle)
     if viewer {
-      toolbarStyle = .unifiedCompact
-      toolbar = NSToolbar(identifier: "ClipStage.viewer")
-      titlebarSeparatorStyle = .none
       handle.translatesAutoresizingMaskIntoConstraints = false
       scroll.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([

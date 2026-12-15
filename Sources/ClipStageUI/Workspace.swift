@@ -190,10 +190,10 @@ final class PreviewText: NSTextView {
     top.translatesAutoresizingMaskIntoConstraints = false
     bottom.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
-      top.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+      top.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 82),
       top.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
       top.topAnchor.constraint(equalTo: topAnchor),
-      top.heightAnchor.constraint(equalToConstant: 52),
+      top.heightAnchor.constraint(equalToConstant: 40),
       bottom.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
       bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
       bottom.bottomAnchor.constraint(equalTo: bottomAnchor),

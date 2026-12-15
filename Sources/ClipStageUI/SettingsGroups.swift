@@ -96,7 +96,7 @@ extension SettingsWindow {
     let root = SettingsSurface(frame: NSRect(x: 0, y: 0, width: 640, height: desired))
     root.addSubview(body)
     NSLayoutConstraint.activate([
-      body.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+      body.centerXAnchor.constraint(equalTo: root.centerXAnchor),
       body.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
     ])
     if desired > height {
@@ -108,6 +108,7 @@ extension SettingsWindow {
     } else {
       contentView = root
     }
+    contentMinSize = NSSize(width: 640, height: height)
     setContentSize(NSSize(width: 640, height: height))
     if let area = available {
       setFrameOrigin(.init(x: frame.minX, y: max(area.minY, min(top, area.maxY) - frame.height)))

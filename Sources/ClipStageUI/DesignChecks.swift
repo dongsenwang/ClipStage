@@ -38,7 +38,7 @@ extension MainPanel {
     defaults.set(false, forKey: key)
     try clickTestRow(1)
     guard isVisible, list.selected?.id == expected.id, poller.board.changeCount == generation else {
-      print("FAIL preview click")
+      print("FAIL preview click", list.table.selectedRow, isKeyWindow)
       throw CocoaError(.fileReadUnknown)
     }
     defaults.set(true, forKey: key)
@@ -277,7 +277,8 @@ extension MainPanel {
     editor.sendEvent(try undoKey(.command))
     guard reselected else { throw CocoaError(.fileReadUnknown) }
     print("PASS keyboard undo, redo, toolbar undo and reselect")
-    editor.orderOut(nil)
+    editor.performClose(nil)
+    guard !editor.isVisible else { throw CocoaError(.fileReadUnknown) }
     print("PASS 4096px editor, original dimensions, undo")
     try store.reset()
 

@@ -43,9 +43,10 @@ import ClipStageStore
     self.poller = poller
     super.init(
       contentRect: .init(x: 0, y: 0, width: 880, height: 560),
-      styleMask: [.nonactivatingPanel, .resizable, .closable, .fullSizeContentView],
+      styleMask: NSPanel.clipPanelStyle,
       backing: .buffered,
       defer: false)
+    useCompactTitlebar("ClipStage.history")
     minSize = .init(width: 760, height: 440)
     hasShadow = true
     isReleasedWhenClosed = false
@@ -119,6 +120,11 @@ import ClipStageStore
     workspace.startPair(row)
   }
   package func toggle() {
+    if isMiniaturized {
+      deminiaturize(nil)
+      makeKeyAndOrderFront(nil)
+      return
+    }
     if isVisible {
       if attachedSheet == nil { close() }
       return
@@ -146,14 +152,14 @@ import ClipStageStore
   }
   package override func resignKey() {
     super.resignKey()
-    guard !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
+    guard !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
       isVisible, poller.isPanelOpen
     else { return }
     // A nonactivating panel can temporarily resign while the field editor is being installed.
     // Defer dismissal until AppKit has completed focus transfer; never follow an app switch.
     let ticket = openingID
     DispatchQueue.main.async { [weak self] in
-      guard let self, !(NSApp.keyWindow is StageWindow), openingID == ticket, !staysAbove,
+      guard let self, !isMiniaturized, !(NSApp.keyWindow is StageWindow), openingID == ticket, !staysAbove,
         mini == nil, !isKeyWindow, isVisible, !busy, attachedSheet == nil
       else {
         return

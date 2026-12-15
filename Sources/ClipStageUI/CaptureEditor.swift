@@ -36,7 +36,8 @@ import Vision
       height: min(area.height, max(360, region.height + 96)))
     super.init(
       contentRect: .init(origin: .zero, size: size),
-      styleMask: [.nonactivatingPanel, .resizable, .borderless], backing: .buffered, defer: false)
+      styleMask: NSPanel.clipPanelStyle, backing: .buffered, defer: false)
+    useCompactTitlebar("ClipStage.editor")
     isReleasedWhenClosed = false
     level = .statusBar
     hidesOnDeactivate = false
@@ -88,19 +89,20 @@ import Vision
     let translate = tool("character.bubble", "翻译") { [weak self] in self?.recognize(true) }
     let confirm = Button("完成") { [weak self] in self?.accept(false) }
     confirm.primaryStyle()
-    let cancelButton = tool("xmark", "取消") { [weak self] in self?.cancel() }
+    let inset = NSView()
+    inset.widthAnchor.constraint(equalToConstant: 66).isActive = true
     longButton.isHidden = !allowScroll
     longButton.image = NSImage(
       systemSymbolName: "arrow.up.and.down.square", accessibilityDescription: L("滚动长图"))
     longButton.imagePosition = .imageLeading
     let bar = stack(
-      tools + [
+      [inset] + tools + [
         color, undoButton, redoButton, flexibleGap(), toolbarDivider(), recognize, translate,
         longButton, flexibleGap(), toolbarDivider(), save, pin, shareButton,
-        cancelButton, confirm,
+        confirm,
       ])
     bar.spacing = 3
-    bar.heightAnchor.constraint(equalToConstant: 46).isActive = true
+    bar.heightAnchor.constraint(equalToConstant: 40).isActive = true
     let zoom = stack([
       reselectButton, status, NSView(),
       tool("minus.magnifyingglass", "缩小") { [weak self] in self?.zoom(0.8) },
@@ -117,7 +119,7 @@ import Vision
       [
         layout.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
         layout.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-        layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+        layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 0),
         layout.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
       ] + layout.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: layout.widthAnchor) })
     canvas.modified = { [weak self] in self?.refresh() }
@@ -125,6 +127,11 @@ import Vision
     refresh()
     root.layoutSubtreeIfNeeded()
     fit()
+  }
+  override func close() {
+    stopWork()
+    cancel()
+    super.close()
   }
   func refresh() {
     reselectButton.isHidden = reselect == nil
