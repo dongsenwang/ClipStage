@@ -295,6 +295,8 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     editor.sendEvent(try undoKey(.command))
+    guard !reselected else { throw CocoaError(.fileReadUnknown) }
+    editor.reselectButton.performClick(nil)
     guard reselected else { throw CocoaError(.fileReadUnknown) }
     print("PASS keyboard undo, redo, toolbar undo and reselect")
     editor.performClose(nil)
@@ -390,6 +392,9 @@ extension MainPanel {
     sendEvent(try event(1, .leftMouseDown, .control))
     let menu = table.menu(for: try event(0, .rightMouseDown, []))
     guard isVisible, multiGeneration == poller.board.changeCount, table.selectedRowIndexes == [0,2],
+      menu?.items.filter({ $0.isSeparatorItem }).count == 2,
+      menu?.items.first?.action == #selector(paste),
+      menu?.items.first?.title == workspace.paste.title,
       menu?.items.last?.title == String(format: L("删除选定（%d 项）"), 2),
       menu?.items.contains(where: { $0.action == #selector(invertSelection) }) == true
     else { print("FAIL multiselect",table.selectedRowIndexes, menu?.items.last?.title ?? "nil"); throw CocoaError(.fileReadUnknown) }

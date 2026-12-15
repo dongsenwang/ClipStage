@@ -75,9 +75,10 @@ import ClipStageStore
     list.table.doubleAction = #selector(doubleClickHistory(_:))
     let menu = NSMenu()
     for (title, action) in [
-      ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
+      ("粘贴 ↩", #selector(paste)), ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
       ("置顶或取消", #selector(pin)), ("全选", #selector(selectAllHistory)), ("反选", #selector(invertSelection)), ("删除选定（%d 项）", #selector(demote)),
     ] {
+      if action == #selector(selectAllHistory) || action == #selector(demote) { menu.addItem(.separator()) }
       menu.addItem(withTitle: L(title), action: action, keyEquivalent: "").target = self
     }
     list.table.menu = menu
@@ -312,7 +313,7 @@ import ClipStageStore
       case 36, 76:
         if event.modifierFlags.contains(.option) {
           openStage()
-        } else if workspace.first != nil {
+        } else if workspace.first != nil && list.table.numberOfSelectedRows < 2 {
           workspace.choose()
         } else {
           paste()
@@ -381,25 +382,46 @@ import ClipStageStore
     } catch { report(error) }
   }
   @objc package func paste() {
-    guard let row = list.selected else { return }
+    let rows = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
+    guard !rows.isEmpty else { return }
     do {
-      guard PasteboardWriter.write(try store.assets(for: row.id), to: poller.board) else {
-        throw CocoaError(.fileWriteUnknown)
-      }
-      #if !STORE_BUILD
-        let generation = poller.board.changeCount
-        let target = targetApp
-      #endif
-      close()
+      let clips = try rows.map { try store.assets(for: $0.id) }
+      guard clips.allSatisfy({ !$0.isEmpty }) else { throw CocoaError(.fileReadUnknown) }
+      let board = poller.board
+      let target = targetApp
+      var steps = PasteboardWriter.batch(clips)
       #if STORE_BUILD
-        if poller.board.name == .general { targetApp?.activate() }
+        let automatic = false
+      #else
+        let automatic = board.name == .general && Perm.accessibility.isGranted
+          && target != nil && target != .current && target?.isTerminated == false
       #endif
-      #if !STORE_BUILD
-        guard poller.board.name == .general else { return }
+      if !automatic && steps.count > 1 { steps = [PasteboardWriter.combined(steps)] }
+      guard PasteboardWriter.write(steps[0], to: board) else { throw CocoaError(.fileWriteUnknown) }
+      var generation = board.changeCount
+      close()
+      guard board.name == .general else { return }
+      #if STORE_BUILD
+        target?.activate()
+      #else
         Task {
-          if await !Paster.paste(into: target, generation: generation),
-            NSPasteboard.general.changeCount == generation
-          {
+          if automatic, let target {
+            for index in steps.indices {
+              if index > 0 {
+                // Allow the destination time to consume the previous paste before replacing it.
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                guard !Task.isCancelled, board.changeCount == generation, !target.isTerminated,
+                  !NSApp.isActive, Paster.captureTarget()?.processIdentifier == target.processIdentifier,
+                  Perm.accessibility.isGranted else { return }
+                guard PasteboardWriter.write(steps[index], to: board) else { return }
+                generation = board.changeCount
+              }
+              guard await Paster.paste(into: target, generation: generation, board: board, activate: index == 0)
+              else { break }
+              if index == steps.count - 1 { return }
+            }
+          }
+          if board.changeCount == generation {
             let alert = NSAlert()
             alert.messageText = L("已复制，请按 ⌘V")
             alert.addButton(withTitle: L("好"))

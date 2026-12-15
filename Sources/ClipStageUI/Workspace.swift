@@ -277,7 +277,16 @@ final class PreviewText: NSTextView {
     removeSelected.setAccessibilityLabel(title)
     removeSelected.isEnabled = selectedCount > 0
     invert.isEnabled = !panel.list.rows.isEmpty
-    panel.list.table.menu?.items.last?.title = title
+    let menu = panel.list.table.menu
+    menu?.items.last?.title = title
+    menu?.items.last?.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemRed])
+    #if STORE_BUILD
+      paste.title = L(selectedCount > 1 ? "批量复制 ↩" : "复制 ↩")
+    #else
+      paste.title = L(selectedCount > 1 ? "批量粘贴 ↩" : "粘贴 ↩")
+    #endif
+    menu?.items.first?.title = paste.title
+    paste.setAccessibilityLabel(paste.title)
     let empty = row == nil
     for item in [pin, trash, copy, compare, float, paste] { item.isEnabled = !empty }
     for item in [type, info, pin, trash, copy, count] { item.isHidden = empty }
@@ -365,11 +374,6 @@ final class PreviewText: NSTextView {
       count.textColor = Ink.muted
     }
     destination.stringValue = first == nil ? (panel.poller.pausedByUser ? L("暂停采集") : "") : ""
-    #if STORE_BUILD
-      paste.title = L("复制 ↩")
-    #else
-      paste.title = L("粘贴 ↩")
-    #endif
     compare.bezelColor = first == nil ? nil : .controlAccentColor
     paste.bezelColor = first == nil ? .controlAccentColor : nil
     paste.toolTip = panel.targetApp?.localizedName

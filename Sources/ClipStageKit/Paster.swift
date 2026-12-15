@@ -23,10 +23,10 @@ import Carbon
             return nil
         }
         package static func paste(
-            into target: NSRunningApplication?, generation: Int, board: NSPasteboard = .general
+            into target: NSRunningApplication?, generation: Int, board: NSPasteboard = .general, activate: Bool = true
         ) async -> Bool {
             guard AXIsProcessTrusted(), let target, target != .current, !target.isTerminated else { return false }
-            target.activate()
+            if activate { target.activate() }
             for _ in 0..<50 {
                 guard board.changeCount == generation, !Task.isCancelled else { return false }
                 if captureTarget()?.processIdentifier == target.processIdentifier && !NSApp.isActive {
@@ -51,6 +51,7 @@ import Carbon
                     if !target.isTerminated { up.postToPid(target.processIdentifier) }
                     return true
                 }
+                guard activate else { return false }
                 do { try await Task.sleep(for: .milliseconds(30)) } catch { return false }
             }
             return false

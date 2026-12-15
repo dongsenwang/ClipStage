@@ -209,7 +209,7 @@ import ScreenCaptureKit
             "type0": true, "type1": true, "type2": true, "type3": true, "type4": true,
             "ignored": [
                 "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
-                "com.apple.Passwords", "com.lastpass.LastPass",
+                "org.keepassxc.keepassxc", "com.apple.Passwords", "com.lastpass.LastPass",
             ],
         ])
         shortcuts.execute = { [weak self] i in self?.perform(i) }

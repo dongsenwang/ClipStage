@@ -138,7 +138,7 @@ import Vision
     reselectButton.isEnabled = canvas.edits.isEmpty
     reselectButton.toolTip = L("撤销所有标注后可重新选区")
     undoButton.isEnabled = canvas.canUndo || reselect != nil
-    undoButton.toolTip = L(canvas.canUndo ? "撤销" : "重新选区") + "  ⌘Z"
+    undoButton.toolTip = canvas.canUndo ? L("撤销") + "  ⌘Z" : L("重新选区")
     redoButton.isEnabled = canvas.canRedo
     redoButton.toolTip = L("重做") + "  ⇧⌘Z"
     longButton.isEnabled = canvas.edits.isEmpty
@@ -185,8 +185,8 @@ import Vision
       canvas.redoEdit()
       return true
     }
-    if flags == .command {
-      if !event.isARepeat || canvas.canUndo { undoStep() }
+    if flags == .command && canvas.canUndo {
+      canvas.undoEdit()
       return true
     }
     return false

@@ -223,6 +223,11 @@ package final class Store {
             try db.execute(sql: "DELETE FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0")
         }
         // 仅在用户主动清理时回收空页，避免普通采集触发整库重写。
+        try reclaimStorage()
+    }
+
+    private func reclaimStorage() throws {
+        try removeOrphans()
         try db.vacuum()
         _ = try db.writeWithoutTransaction { try $0.checkpoint(.truncate) }
     }
@@ -286,7 +291,7 @@ extension Store {
 extension Store {
     package func reset() throws {
         try db.write { try $0.execute(sql:"DELETE FROM asset; DELETE FROM clip; DELETE FROM kv;") }
-        try db.vacuum()
+        try reclaimStorage()
     }
 }
 

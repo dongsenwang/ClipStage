@@ -39,6 +39,26 @@ import ClipStageStore
   PreferenceDomain(prefs, name: domain).reset()
   check(!prefs.bool(forKey: "resetProbe") && control.bool(forKey: "resetProbe"), "仅重置指定偏好域")
   let board = NSPasteboard.withUniqueName()
+  do {
+    let one = [("public.utf8-plain-text", Data("一".utf8))]
+    let link = [("public.utf8-plain-text", Data("https://example.org".utf8))]
+    let merged = PasteboardWriter.batch([link, one])
+    check(merged.count == 1 && PasteboardWriter.write(merged[0], to: board)
+      && board.string(forType: .string) == "https://example.org\n一"
+      && board.types?.contains(PasteboardPoller.marker) == true, "批量文本链接按列表顺序合并并标记")
+    let urls = ["file:///b", "file:///a", "file:///c"]
+    let fileBatch = PasteboardWriter.batch([[("1:public.file-url", Data(urls[1].utf8)),
+      ("public.file-url", Data(urls[0].utf8))], [("public.file-url", Data(urls[2].utf8))]])
+    check(fileBatch.count == 1 && PasteboardWriter.write(fileBatch[0], to: board)
+      && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == urls, "批量文件重新编号并保序")
+    let image = [("public.png", Data([1,2]))]
+    let steps = PasteboardWriter.batch([image, one, image])
+    check(steps.count == 3 && steps[1].first?.1 == one.first?.1 && steps.allSatisfy {
+      PasteboardWriter.write($0, to: board) && board.types?.contains(PasteboardPoller.marker) == true
+    }, "批量混合逐项标记")
+    check(PasteboardWriter.write(PasteboardWriter.combined(steps), to: board)
+      && board.pasteboardItems?.count == 3, "批量复制保留混合项")
+  }
   check(PasteboardWriter.copyRecognitionResult("OCR 译文", to: board)
     && board.string(forType: .string) == "OCR 译文"
     && board.types?.contains(PasteboardPoller.marker) == true, "识别与翻译复制到指定板")

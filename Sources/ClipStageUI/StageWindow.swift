@@ -147,7 +147,7 @@ private final class Handle: NSView {
   let assets: [(String, Data)]
   weak var partner: StageWindow?
   weak var manager: Stages?
-  let slider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+  let slider = NSSlider(value: 1, minValue: 0.12, maxValue: 1, target: nil, action: nil)
   private var text: PreviewText { scroll.text }
   lazy var topButton = Button("取消置顶") { [weak self] in
     guard let self else { return }
@@ -271,7 +271,6 @@ private final class Handle: NSView {
     let icon = NSImageView(
       image: NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil) ?? NSImage())
     slider.isContinuous = true
-    if viewer { slider.minValue = 0.12 }
     slider.target = self
     slider.action = #selector(opacity)
     slider.widthAnchor.constraint(equalToConstant: 64).isActive = true

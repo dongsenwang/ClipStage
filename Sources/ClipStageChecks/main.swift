@@ -105,8 +105,14 @@ func checkDatabase() throws {
     check(try counts(19, 6), "下放到记录层")
     try store.promoteFromRecord(duplicate.id)
     check(try counts(20, 5), "从记录层放出")
+    let victim = try store.recordClips()[0].id
+    try store.thumbnail(Data([1]), id: victim)
+    try store.thumbnail(Data([2]), id: duplicate.id)
+    let keep = store.thumbs.appendingPathComponent(duplicate.id + ".png")
     let before = try store.databaseSizeBytes()
     try store.clearRecords()
+    check(!FileManager.default.fileExists(atPath: store.thumbs.appendingPathComponent(victim + ".png").path)
+        && FileManager.default.fileExists(atPath: keep.path), "清记录只移除孤儿缩略图")
     check(try counts(20, 0) && store.databaseSizeBytes() < before, "清空记录并回收数据库空间")
     try store.setPinned(duplicate.id, true)
     try store.demoteToRecord(duplicate.id)
@@ -121,6 +127,10 @@ func checkDatabase() throws {
     check(try store.assets(for: duplicate.id).isEmpty && !store.recordClips().contains { $0.id == duplicate.id }, "超期一秒删除记录和资产")
     try store.applyRetention(now: cutoff.addingTimeInterval(86400))
     check(try counts(0, 0), "第四天清理全部过期记录")
+    let fresh = try insert(30)
+    try store.thumbnail(Data([3]), id: fresh.id)
+    try store.reset()
+    check(try FileManager.default.contentsOfDirectory(atPath: store.thumbs.path).isEmpty, "全清同步移除缩略图")
 }
 do { try checkStorageGuard() } catch { check(false, "存储守卫测试异常：\(error)") }
 do { try checkContentDedup() } catch { check(false, "内容去重测试异常：\(error)") }
