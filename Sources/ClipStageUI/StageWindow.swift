@@ -238,7 +238,7 @@ private final class Handle: NSView {
         x: 0, y: 0, width: viewer ? min(860, cursorScreen()?.visibleFrame.width ?? 860) : 640,
         height: viewer ? min(560, (cursorScreen()?.visibleFrame.height ?? 600) - 40) : 340),
       styleMask: viewer
-        ? [.nonactivatingPanel, .titled, .closable, .resizable]
+        ? [.nonactivatingPanel, .titled, .closable, .resizable, .fullSizeContentView]
         : [.nonactivatingPanel, .resizable, .borderless], backing: .buffered,
       defer: false)
     minSize = viewer ? .init(width: 320, height: 200) : .init(width: 520, height: 40)
@@ -273,6 +273,8 @@ private final class Handle: NSView {
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let icon = NSImageView(
       image: NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil) ?? NSImage())
+    slider.isContinuous = true
+    if viewer { slider.minValue = 0.12 }
     slider.target = self
     slider.action = #selector(opacity)
     slider.widthAnchor.constraint(equalToConstant: 64).isActive = true
@@ -299,7 +301,7 @@ private final class Handle: NSView {
     let bar = stack(
       viewer
         ? [
-          icon, summary, slot, flexibleGap(), topButton,
+          icon, summary, slot, flexibleGap(), slider, topButton,
           tool("doc.on.doc", "复制") { [weak self] in self?.copyAll() }, format,
           tool("rectangle.split.2x1", "并排") { [weak self] in self?.pair(false) },
         ]
@@ -325,6 +327,20 @@ private final class Handle: NSView {
     mono = row.codeStyle
     root.addSubview(scroll)
     root.addSubview(handle)
+    if viewer, let guide = contentLayoutGuide as? NSLayoutGuide {
+      handle.translatesAutoresizingMaskIntoConstraints = false
+      scroll.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        handle.topAnchor.constraint(equalTo: guide.topAnchor),
+        handle.heightAnchor.constraint(equalToConstant: 40),
+        handle.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        handle.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        scroll.topAnchor.constraint(equalTo: handle.bottomAnchor),
+        scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+      ])
+    }
     place(self)
     if !viewer, let screen = cursorScreen(),
       let values = group.defaults.array(forKey: key(screen)) as? [Double],

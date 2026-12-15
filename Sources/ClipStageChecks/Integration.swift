@@ -247,7 +247,10 @@ import ClipStageStore
   try store.applyRetention()
   let rows = try store.activeClips(limit: 999)
   check(rows.count == 21 && rows.first?.id == pin.id, "再写 40 条后置顶不占名额")
-  try store.demoteToRecord(pin.id)
+  try store.demoteToRecord([pin.id, rows[1].id])
+  let moved = try store.recordClips().filter { $0.id == pin.id || $0.id == rows[1].id }
+  check(moved.count == 2 && moved.allSatisfy { !$0.pinned && $0.deletedAt != nil }
+    && moved.first?.deletedAt == moved.last?.deletedAt, "批量移入记录并取消置顶")
   let revived = try add(501)
   check(
     revived.id == pin.id && revived.copyCount == 2 && revived.deletedAt == nil && !revived.pinned,

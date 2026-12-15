@@ -17,7 +17,7 @@ import ImageIO
     rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
   }
   private lazy var source = NSTableViewDiffableDataSource<Int, String>(tableView: table) {
-    [weak self] table, _, _, id in
+    [weak self] table, _, index, id in
     guard let row = self?.rows.first(where: { $0.id == id }) else { return NSView() }
     let key = NSUserInterfaceItemIdentifier("history")
     let cell = table.makeView(withIdentifier: key, owner: nil) as? HistoryCell ?? HistoryCell()
@@ -80,7 +80,7 @@ import ImageIO
     cell.note.textColor = Ink.muted
     cell.note.font = .systemFont(ofSize: 11.5)
     cell.setAccessibilityLabel(cell.heading.stringValue + " " + row.detail)
-    cell.chosen = self?.selected?.id == row.id
+    cell.chosen = table.selectedRowIndexes.contains(index)
     return cell
   }
   convenience init() {
@@ -93,6 +93,7 @@ import ImageIO
     table.rowHeight = 54
     table.delegate = self
     table.style = .plain
+    table.allowsMultipleSelection = true
     table.selectionHighlightStyle = .none
     table.setAccessibilityIdentifier("clips.list")
     table.setAccessibilityLabel(L("剪贴板历史"))
@@ -155,7 +156,14 @@ final class HistoryTable: NSTableView {
   // Use the initiating event, not global modifier state left by the panel shortcut.
   private(set) var plainMouseClick = false
   override func mouseDown(with event: NSEvent) {
-    plainMouseClick =
+    if event.type == .leftMouseDown, !event.modifierFlags.intersection([.control, .command]).isEmpty {
+      let index = row(at: convert(event.locationInWindow, from: nil))
+      guard index >= 0 else { return }
+      if isRowSelected(index) { deselectRow(index) }
+      else { selectRowIndexes([index], byExtendingSelection: true) }
+      return
+    }
+    plainMouseClick = numberOfSelectedRows <= 1 &&
       event.type == .leftMouseDown
       && event.modifierFlags.intersection([.control, .command, .option, .shift]).isEmpty
     defer { plainMouseClick = false }
@@ -165,14 +173,15 @@ final class HistoryTable: NSTableView {
   override func menu(for event: NSEvent) -> NSMenu? {
     let index = row(at: convert(event.locationInWindow, from: nil))
     guard index >= 0 else { return nil }
-    selectRowIndexes([index], byExtendingSelection: false)
+    guard event.type != .leftMouseDown || !event.modifierFlags.contains(.control) else { return nil }
+    if !isRowSelected(index) { selectRowIndexes([index], byExtendingSelection: false) }
     return super.menu(for: event)
   }
 }
 extension HistoryListView: NSTableViewDelegate {
   func tableViewSelectionDidChange(_ notification: Notification) {
     table.enumerateAvailableRowViews { view, index in
-      (view.view(atColumn: 0) as? HistoryCell)?.chosen = index == self.table.selectedRow
+      (view.view(atColumn: 0) as? HistoryCell)?.chosen = self.table.selectedRowIndexes.contains(index)
     }
     changed()
   }

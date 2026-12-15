@@ -140,6 +140,13 @@ extension MainPanel {
       frame.size == originalFrame.size
     else { throw CocoaError(.fileReadUnknown) }
     let layer = viewers.windows[1]
+    guard layer.styleMask.contains(.fullSizeContentView), layer.slider.window === layer,
+      layer.slider.accessibilityIdentifier() == "stage.opacity" else { throw CocoaError(.fileReadUnknown) }
+    layer.slider.doubleValue = 0.6
+    layer.opacity()
+    guard abs(layer.alphaValue - 0.6) < 0.01, layer.scroll.alphaValue == 1 else { throw CocoaError(.fileReadUnknown) }
+    layer.slider.doubleValue = 1
+    layer.opacity()
     try render(layer, "image-viewer")
     layer.topButton.performClick(nil)
     guard layer.level == .normal, layer.isVisible, viewers.windows[0].isFloatingPanel else {
@@ -332,6 +339,35 @@ extension MainPanel {
     }
     reload()
     try verifyClickPreference()
+    let table = list.table
+    let multiGeneration = poller.board.changeCount
+    let savedClick = defaults.object(forKey: "singleClickPaste")
+    defaults.set(true, forKey: "singleClickPaste")
+    func event(_ i: Int, _ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+      let rect = table.rect(ofRow: i)
+      guard let e = NSEvent.mouseEvent(with: type,
+        location: table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil),
+        modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw CocoaError(.fileReadUnknown) }
+      return e
+    }
+    list.select(0)
+    table.mouseDown(with: try event(1, .leftMouseDown, .command))
+    sendEvent(try event(2, .leftMouseDown, .control))
+    sendEvent(try event(1, .leftMouseDown, .control))
+    let menu = table.menu(for: try event(0, .rightMouseDown, []))
+    guard isVisible, multiGeneration == poller.board.changeCount, table.selectedRowIndexes == [0,2],
+      menu?.items.last?.title == String(format: L("删除选定（%d 项）"), 2),
+      menu?.items.contains(where: { $0.action == #selector(invertSelection) }) == true
+    else { print("FAIL multiselect",table.selectedRowIndexes, menu?.items.last?.title ?? "nil"); throw CocoaError(.fileReadUnknown) }
+    try render(self, "multi-selection")
+    invertSelection()
+    guard table.selectedRowIndexes == IndexSet(integersIn: list.rows.indices).subtracting([0,2])
+    else { throw CocoaError(.fileReadUnknown) }
+    _ = table.menu(for: try event(0, .rightMouseDown, []))
+    guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
+    defaults.set(savedClick, forKey: "singleClickPaste")
+    print("PASS multi-selection, contextual menu, inversion and viewer opacity")
     try render(self, "history")
     appearance = NSAppearance(named: .aqua)
     try render(self, "history-light")

@@ -75,7 +75,7 @@ import ClipStageStore
     let menu = NSMenu()
     for (title, action) in [
       ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
-      ("置顶或取消", #selector(pin)), ("删除", #selector(demote)),
+      ("置顶或取消", #selector(pin)), ("反选", #selector(invertSelection)), ("删除选定（%d 项）", #selector(demote)),
     ] {
       menu.addItem(withTitle: L(title), action: action, keyEquivalent: "").target = self
     }
@@ -97,7 +97,8 @@ import ClipStageStore
     commitClick(table)
   }
   private func commitClick(_ table: NSTableView) {
-    guard isVisible, attachedSheet == nil, workspace.first == nil,
+    guard list.table.plainMouseClick, table.numberOfSelectedRows == 1,
+      isVisible, attachedSheet == nil, workspace.first == nil,
       table.clickedRow >= 0, table.clickedRow == table.selectedRow
     else { return }
     paste()
@@ -191,10 +192,19 @@ import ClipStageStore
   package func reload(ifChanged: Bool = false) {
     do {
       let fresh = try store.activeClips(limit: limit)
-      records.title = String(format: L("记录 %d 条 · %d 天后清理"), try store.recordCount(), days)
+      let recordCount = try store.recordCount()
+      records.title = String(format: L("记录 %d 条"), recordCount)
+      records.toolTip = String(format: L("记录 %d 条 · %d 天后清理"), recordCount, days)
       if ifChanged && rows == fresh { return }
+      let selected = list.table.selectedRowIndexes
+      let keep = ifChanged && selected.count > 1
+        ? Set(selected.compactMap { list.rows.indices.contains($0) ? list.rows[$0].id : nil }) : []
       rows = fresh
       filter()
+      if !keep.isEmpty {
+        let matching = IndexSet(list.rows.indices.filter { keep.contains(list.rows[$0].id) })
+        list.table.selectRowIndexes(matching, byExtendingSelection: false)
+      }
     } catch { report(error) }
   }
   package func controlTextDidChange(_ obj: Notification) { filter() }
@@ -213,6 +223,11 @@ import ClipStageStore
       let escape = event.type == .keyDown && event.keyCode == 53 && hoverDetail.detail != nil
       hoverDetail.dismiss()
       if escape { return }
+    }
+    if event.type == .leftMouseDown, event.modifierFlags.contains(.control), attachedSheet == nil,
+      list.table.visibleRect.contains(list.table.convert(event.locationInWindow, from: nil)) {
+      list.table.mouseDown(with: event)
+      return
     }
     if event.type == .keyDown {
       if (firstResponder as? NSTextView)?.hasMarkedText() == true {
@@ -314,11 +329,14 @@ import ClipStageStore
       if let index = list.rows.firstIndex(where: { $0.id == row.id }) { list.select(index) }
     }
   }
+  @objc func invertSelection() {
+    let indexes = IndexSet(integersIn: list.rows.indices).subtracting(list.table.selectedRowIndexes)
+    list.table.selectRowIndexes(indexes, byExtendingSelection: false)
+  }
   @objc func demote() {
-    if let row = current {
-      mutate { try store.demoteToRecord(row.id) }
-      workspace.count.stringValue = L("已移入记录")
-    }
+    let ids = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0].id : nil }
+    guard !ids.isEmpty else { return }
+    mutate { try store.demoteToRecord(ids) }
   }
   @objc func openStage() {
     if let row = current {

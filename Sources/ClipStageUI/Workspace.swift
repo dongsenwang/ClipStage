@@ -86,6 +86,8 @@ final class PreviewText: NSTextView {
   lazy var pin = tool("pin", "置顶或取消") { [weak self] in self?.panel.pin() }
   lazy var trash = tool("trash", "删除") { [weak self] in self?.panel.demote() }
   lazy var copy = tool("doc.on.doc", "复制") { [weak self] in self?.panel.copyOnly() }
+  lazy var invert = Button("反选") { [weak self] in self?.panel.invertSelection() }
+  lazy var removeSelected = Button("删除选定（%d 项）") { [weak self] in self?.panel.demote() }
   lazy var clear = tool("ellipsis.circle", "更多操作") { [weak self] in self?.more() }
   lazy var cancel = tool("xmark.circle.fill", "取消对比") { [weak self] in
     self?.first = nil
@@ -122,6 +124,7 @@ final class PreviewText: NSTextView {
     owner.filters.segmentDistribution = .fillEqually
     owner.records.isBordered = false
     owner.records.alignment = .left
+    owner.records.cell?.lineBreakMode = .byTruncatingTail
     owner.records.image = NSImage(
       systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
     owner.records.imagePosition = .imageLeading
@@ -165,7 +168,10 @@ final class PreviewText: NSTextView {
     owner.search.setContentHuggingPriority(.defaultLow, for: .horizontal)
     owner.search.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     brandGroup.setContentHuggingPriority(.required, for: .horizontal)
-    let recordsGroup = stack([owner.records, flexibleGap(), clear])
+    invert.controlSize = .small
+    removeSelected.controlSize = .small
+    removeSelected.contentTintColor = .systemRed
+    let recordsGroup = stack([owner.records, flexibleGap(), invert, removeSelected, clear])
     recordsGroup.spacing = 4
     railWidth = recordsGroup.widthAnchor.constraint(equalToConstant: divide - 26)
     railWidth?.isActive = true
@@ -265,6 +271,13 @@ final class PreviewText: NSTextView {
     defer { panel.mini?.refresh() }
     if let a = first, !panel.rows.contains(where: { $0.id == a.id }) { first = nil }
     let row = panel.list.selected
+    let selectedCount = panel.list.table.numberOfSelectedRows
+    let title = String(format: L("删除选定（%d 项）"), selectedCount)
+    removeSelected.title = title
+    removeSelected.setAccessibilityLabel(title)
+    removeSelected.isEnabled = selectedCount > 0
+    invert.isEnabled = !panel.list.rows.isEmpty
+    panel.list.table.menu?.items.last?.title = title
     let empty = row == nil
     for item in [pin, trash, copy, compare, float, paste] { item.isEnabled = !empty }
     for item in [type, info, pin, trash, copy, count] { item.isHidden = empty }

@@ -147,9 +147,15 @@ package final class Store {
 
     /// 删除 = 下放到“记录”（不立即物理删除），3 天后由 purge 清理。
     package func demoteToRecord(_ clipId: String) throws {
+        try demoteToRecord([clipId])
+    }
+
+    package func demoteToRecord(_ ids: [String]) throws {
+        guard !ids.isEmpty else { return }
+        let now = Date().timeIntervalSince1970
         try db.write { db in
-            try db.execute(sql: "UPDATE clip SET deletedAt = ?, pinned = 0 WHERE id = ? AND deletedAt IS NULL",
-                           arguments: [Date().timeIntervalSince1970, clipId])
+            let update = try db.makeStatement(sql: "UPDATE clip SET deletedAt = ?, pinned = 0 WHERE id = ? AND deletedAt IS NULL")
+            for id in ids { try update.execute(arguments: [now, id]) }
         }
     }
 
