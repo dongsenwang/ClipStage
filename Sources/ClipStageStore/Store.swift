@@ -22,6 +22,7 @@ package struct ClipRow: Equatable {
 
 package final class Store {
 
+    package var limits = StorageLimits()
     let db: DatabaseQueue
     package var dbURL: URL { URL(fileURLWithPath: db.path) }
 
@@ -138,7 +139,9 @@ package final class Store {
     @discardableResult
     package func ingest(kind: String, title: String, preview: String? = nil, text: String?, assets: [(String, Data)],
                 fingerprint: String, sourceBundle: String?, contentHash: String?, smart: Bool) throws -> ClipRow {
-        try db.write { db in
+        try validateSize(assets)
+        var victims = [String]()
+        let saved = try db.write { db in
             let now = Date().timeIntervalSince1970
             if let exact = try Self.repeatExact(db, fingerprint, now) { return exact }
             let clipId: String
@@ -165,8 +168,11 @@ package final class Store {
                 try db.execute(sql: "INSERT OR REPLACE INTO asset(clipId, type, data) VALUES(?,?,?)",
                                arguments: [clipId, type, data])
             }
+            victims = try enforceCapacity(db)
             return try Self.fetch(db, clipId)
         }
+        discardThumbnails(victims)
+        return saved
     }
 
     private static func fetch(_ db: Database, _ id: String) throws -> ClipRow {
@@ -234,8 +240,9 @@ package final class Store {
         let policy = RetentionPolicy(activeCount: activeCount, recordRetentionDays: days, now: now)
         let nowTS = now.timeIntervalSince1970
         let cutoff = policy.cutoff.timeIntervalSince1970
+        var victims = [String]()
         try db.write { db in
-            // Keep work constant in SQL statement count even after extended offline periods.
+            victims = try String.fetchAll(db, sql: "SELECT id FROM clip WHERE pinned=0 AND deletedAt < ? AND thumbPath IS NOT NULL", arguments: [cutoff])
             try db.execute(sql: """
                 UPDATE clip SET deletedAt = ? WHERE rowid IN (
                   SELECT rowid FROM clip WHERE pinned = 0 AND deletedAt IS NULL
@@ -253,7 +260,16 @@ package final class Store {
                       LIMIT MAX(0, ? - (SELECT COUNT(*) FROM clip WHERE pinned = 0 AND deletedAt IS NULL)))
                     """, arguments: [cutoff, policy.activeLimit])
             }
+            if limits.enabled && limits.recordCount > 0 {
+                let surplus = try String.fetchAll(db, sql: """
+                    SELECT id FROM clip WHERE deletedAt IS NOT NULL AND pinned=0
+                    ORDER BY lastCopiedAt DESC, rowid DESC LIMIT -1 OFFSET ?
+                    """, arguments: [limits.recordCount])
+                for id in surplus { try Self.evict(db, id: id) }
+                victims += surplus
+            }
         }
+        discardThumbnails(victims)
     }
 
 }

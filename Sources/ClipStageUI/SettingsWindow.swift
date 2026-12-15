@@ -113,10 +113,15 @@ import ClipStageStore
   }
   @objc func changePreference(_ control: NSSwitch) {
     guard let key = control.identifier?.rawValue else { return }
+    if key == "storageGuard", control.state == .on,
+       !confirm(L("开启存储容量守卫？超限的旧记录将永久删除。")) {
+      control.state = .off
+      return
+    }
     defaults.set(control.state == .on, forKey: key)
     if key == "historyKeysOnly" { shortcuts.bind() }
     changed()
-    if key == "textOnly" { refresh() }
+    if key == "textOnly" || key == "storageGuard" { refresh() }
   }
   func languageControl() -> NSView {
     let control = NSSegmentedControl(
@@ -163,7 +168,7 @@ import ClipStageStore
       defaults.set(b.state == .on, forKey: key)
       if key == "historyKeysOnly" { shortcuts.bind() }
       changed()
-      if key == "textOnly" { refresh() }
+      if key == "textOnly" || key == "storageGuard" { refresh() }
     }
   }
   func slider(_ key: String, _ label: String, _ range: ClosedRange<Double>) -> NSView {
@@ -420,10 +425,21 @@ import ClipStageStore
               + ByteCountFormatter.string(
                 fromByteCount: try store.databaseSizeBytes(), countStyle: .file))
         ]
+        let usage = try store.usedBytes()
+        let limits = store.limits
+        let state = !limits.enabled ? "守卫已关闭" : limits.warning(at: usage) ? "已达容量提醒线" : "守卫已开启"
+        let info = NSTextField(labelWithString: L(state) + " · " + L("有效占用") + " "
+          + ByteCountFormatter.string(fromByteCount: Int64(usage), countStyle: .binary))
+        if limits.enabled && limits.recordCount > 0 {
+          info.stringValue += " · " + String(format: L("记录上限 %d 条"), limits.recordCount)
+        }
+        info.textColor = limits.warning(at: usage) ? .systemOrange : .secondaryLabelColor
+        views.append(preference("externaldrive.badge.checkmark", "storageGuard", "存储容量守卫"))
+        views.append(info)
         for (i, name) in ["清空历史", "清空记录", "重置全部"].enumerated() {
           views.append(
             Button(name) { [weak self] in
-              guard let self, confirm(L(["将未置顶历史移入记录？", "清空记录？", "永久清除所有条目并恢复默认设置？"][i])) else {
+              guard let self, confirm(L(["将未置顶历史移入记录？超限的旧记录将永久删除。", "清空记录？", "永久清除所有条目并恢复默认设置？"][i])) else {
                 return
               }
               do {

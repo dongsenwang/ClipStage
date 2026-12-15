@@ -41,22 +41,24 @@ public struct RetentionPolicy: Equatable, Sendable {
     private func newer(_ a:Candidate,_ b:Candidate) -> Bool {
         a.lastCopiedAt == b.lastCopiedAt ? a.sequence > b.sequence : a.lastCopiedAt > b.lastCopiedAt
     }
-    public func decide(_ candidates:[Candidate]) -> Decision {
+    @available(*, deprecated, message: "Test reference only. Production retention uses Store.applyRetention.")
+    public func decide(_ candidates:[Candidate], recordLimit: Int = 40) -> Decision {
         var decision = Decision(keep:[],expire:[],tier:[:])
         var slots = activeLimit
+        var remaining = recordLimit
         let boundary = cutoff
         for item in candidates.sorted(by:newer) {
-            let tier:Tier
+            var tier:Tier
             if item.pinned { tier = .active }
             else if let deletion = item.deletedAt { tier = deletion < boundary ? .expired : .record }
             else if slots > 0 { slots -= 1; tier = .active }
             else { tier = .record }
+            if tier == .record && recordLimit > 0 {
+                if remaining == 0 { tier = .expired } else { remaining -= 1 }
+            }
             decision.tier[item.id] = tier
             if tier == .expired {decision.expire.append(item.id)} else {decision.keep.append(item.id)}
         }
         return decision
-    }
-    public func activeItem(in candidates:[Candidate]) -> UUID? {
-        candidates.filter { $0.pinned || (activeLimit > 0 && $0.deletedAt == nil) }.min(by:newer)?.id
     }
 }

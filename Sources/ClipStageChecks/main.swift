@@ -42,10 +42,6 @@ do {
     let d = RetentionPolicy(activeCount: 20, now: now).decide(items)
     check(d.keep.contains(pinnedOld.id) && !d.expire.contains(pinnedOld.id), "置顶永不因策略删除")
 }
-do {
-    let newest = cand(0), pinned = cand(600, pinned: true)
-    check(RetentionPolicy(now: now).activeItem(in: [newest, pinned]) == newest.id, "激活项 = 最新一条")
-}
 let enabled: Set<String> = ["public.utf8-plain-text", "public.png", "public.file-url", "public.rtf"]
 check(ClipClassifier.classify([.init(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"], plainText: "s")], enabled: enabled) == .ignore(reason: "concealed"), "ConcealedType 拒绝")
 check(ClipClassifier.classify([.init(types: ["public.utf8-plain-text"], plainText: "  \n ")], enabled: enabled) == .ignore(reason: "no-enabled-type"), "空白文本拒绝")
@@ -126,6 +122,7 @@ func checkDatabase() throws {
     try store.applyRetention(now: cutoff.addingTimeInterval(86400))
     check(try counts(0, 0), "第四天清理全部过期记录")
 }
+do { try checkStorageGuard() } catch { check(false, "存储守卫测试异常：\(error)") }
 do { try checkContentDedup() } catch { check(false, "内容去重测试异常：\(error)") }
 do { try checkDatabase() } catch { check(false, "数据库自检异常：\(error)") }
 

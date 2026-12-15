@@ -205,7 +205,7 @@ import ScreenCaptureKit
         super.init()
         Language.load(defaults)
         defaults.register(defaults: [
-            "smartDedup": true, "limit": 20, "days": 3, "autoStage": true, "autoCopy": true, "menu": true, "opacity": 1.0,
+            "storageGuard": true, "smartDedup": true, "limit": 20, "days": 3, "autoStage": true, "autoCopy": true, "menu": true, "opacity": 1.0,
             "type0": true, "type1": true, "type2": true, "type3": true, "type4": true,
             "ignored": [
                 "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
@@ -215,6 +215,7 @@ import ScreenCaptureKit
         shortcuts.execute = { [weak self] i in self?.perform(i) }
         poller.onCopy = { [weak self] payload, source in
             guard let self else { return }
+            do { try store.validateSize(payload.assets) } catch { return }
             let smart = defaults.bool(forKey: "smartDedup")
             if board.name == .general && (!pendingCopies.isEmpty || payload.kind != "text" || payload.assets.contains(where: { $0.1.count > 65536 })) {
                 let predecessor = latestCopy
@@ -227,6 +228,7 @@ import ScreenCaptureKit
                         _ = try await payload.savePrepared(self.store, source: source, smart: smart)
                         self.schedule()
                     } catch is CancellationError { return }
+                    catch is StorageRejection { return }
                     catch { report(error) }
                 }
                 pendingCopies[id] = task
@@ -236,7 +238,8 @@ import ScreenCaptureKit
             do {
                 _ = try payload.save(store, source: source, smart: smart)
                 schedule()
-            } catch { report(error) }
+            } catch is StorageRejection { return }
+            catch { report(error) }
         }
         item.button?.image = NSImage(
             systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "ClipStage")
@@ -462,6 +465,7 @@ import ScreenCaptureKit
         print("PASS menu, isolated poll → database → panel → stage, seven preferences pages")
     }
     func configure(refill: Bool = false) {
+        store.limits = StorageLimits(defaults: defaults)
         let oldLimit = limit
         limit = min(100, max(5, defaults.integer(forKey: "limit")))
         days = min(30, max(1, defaults.integer(forKey: "days")))

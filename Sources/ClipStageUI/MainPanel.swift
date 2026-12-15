@@ -200,7 +200,7 @@ import ClipStageStore
       let fresh = try store.activeClips(limit: limit)
       let recordCount = try store.recordCount()
       records.title = String(format: L("记录 %d 条"), recordCount)
-      records.toolTip = String(format: L("记录 %d 条 · %d 天后清理"), recordCount, days)
+      records.toolTip = String(format: L("记录 %d 条 · 最多 %d 天，超限提前清理"), recordCount, days)
       if ifChanged && rows == fresh { return }
       let selected = list.table.selectedRowIndexes
       let keep = ifChanged && selected.count > 1
@@ -371,7 +371,7 @@ import ClipStageStore
   func clear() {
     busy = true
     defer { busy = false }
-    if confirm(L("将未置顶历史移入记录？")) { mutate { try store.clearActive() } }
+    if confirm(L("将未置顶历史移入记录？超限的旧记录将永久删除。")) { mutate { try store.clearActive() } }
   }
   func mutate(_ operation: () throws -> Void) {
     do {

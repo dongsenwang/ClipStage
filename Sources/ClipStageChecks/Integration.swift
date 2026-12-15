@@ -233,9 +233,9 @@ import ClipStageStore
   }
   let bytes = try store.databaseSizeBytes()
   check(
-    try store.activeClips(limit: 999).count == 20 && store.recordCount() == 480
+    try store.activeClips(limit: 999).count == 20 && store.recordCount() == 40
       && bytes < 30_000_000,
-    "500 条文本，20 活跃 + 480 记录，数据库 \(bytes) B")
+    "500 条文本，20 活跃 + 40 记录，数据库 \(bytes) B")
   let reopened = try Store(databaseURL: url)
   try reopened.applyRetention(now: Date().addingTimeInterval(4 * 86400))
   check(

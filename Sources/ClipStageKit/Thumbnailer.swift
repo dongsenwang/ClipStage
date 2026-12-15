@@ -5,12 +5,14 @@ import ImageIO
 
 extension ClipPayload {
     package func save(_ store: Store, source: String?, digest: String? = nil, smart: Bool = true) throws -> ClipRow {
+        try store.validateSize(assets)
         let exact = digest ?? fingerprint
         if let hit = try store.repeatExact(exact) { return hit }
         return try persist(store, source, exact, smart, normalizedContent())
     }
 
     @MainActor package func savePrepared(_ store: Store, source: String?, digest: String? = nil, smart: Bool) async throws -> ClipRow {
+        try store.validateSize(assets)
         let exact: String
         if let digest { exact = digest }
         else { exact = await Task.detached(priority: .userInitiated) { fingerprint }.value }

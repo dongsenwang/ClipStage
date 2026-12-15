@@ -45,7 +45,7 @@ extension SettingsWindow {
     let subtitle = caption(
       [
         "自定义历史容量和启动方式", "点击组合键重新录制，按 Esc 取消", "选择截图完成后的操作", "控制哪些内容会进入历史", "设置新悬浮窗的显示方式",
-        "清空历史可恢复，清空记录不可恢复", "按需授权。未开启自动粘贴时，可用 ⌘V 手动粘贴。",
+        "超限或过期的旧记录将永久删除", "按需授权。未开启自动粘贴时，可用 ⌘V 手动粘贴。",
       ][page], 12)
     subtitle.textColor = Ink.muted
     let head = stack([heading, subtitle], vertical: true)
@@ -62,15 +62,15 @@ extension SettingsWindow {
       ]
     case 3:
       blocks += [card(Array(rows.prefix(4))), card(Array(rows.dropFirst(4)))]
-    case 5 where rows.count == 4:
-      let storage = stack([rows[0], flexibleGap(), rows[1]])
+    case 5 where rows.count == 6:
+      let storage = stack([rows[0], flexibleGap(), rows[3]])
       storage.widthAnchor.constraint(equalToConstant: 570).isActive = true
-      blocks.append(card([storage]))
+      blocks.append(card([storage, rows[1], rows[2]]))
       let warning = caption("危险区域", 13, .semibold)
       warning.textColor = .systemRed
       let note = caption("永久删除的内容无法恢复", 12)
       note.textColor = Ink.muted
-      let actions = stack([warning, flexibleGap(), rows[2], rows[3]])
+      let actions = stack([warning, flexibleGap(), rows[4], rows[5]])
       actions.widthAnchor.constraint(equalToConstant: 570).isActive = true
       for case let button as NSButton in rows.suffix(2) {
         button.attributedTitle = NSAttributedString(

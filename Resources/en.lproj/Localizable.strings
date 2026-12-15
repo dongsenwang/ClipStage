@@ -19,7 +19,7 @@
 "完成" = "Done";
 "对比 ⌥↩" = "Stage ⌥↩";
 "对比层" = "Stages";
-"将未置顶历史移入记录？" = "Move unpinned history to Records?";
+"将未置顶历史移入记录？超限的旧记录将永久删除。" = "Move unpinned history to Records? Old records over the limits will be permanently deleted.";
 "屏幕录制" = "Screen Recording";
 "已复制，请按 ⌘V" = "Copied. Press ⌘V to paste.";
 "已授权" = "Allowed";
@@ -60,7 +60,7 @@
 "系统登录项" = "Login Items";
 "编辑" = "Edit";
 "置顶或取消" = "Toggle Pin";
-"记录 %d 条 · %d 天后清理" = "Records · %d · %d days";
+"记录 %d 条 · 最多 %d 天，超限提前清理" = "Records: %d · Up to %d days, less if over limits";
 "记录" = "Records";
 "记录保留天数" = "Keep records (days)";
 "设置" = "Settings";
@@ -105,7 +105,7 @@
 "更换关键词或筛选类型" = "Change your search or filter";
 "更换对比项" = "Choose another item";
 "没有匹配的内容" = "No matches";
-"清空历史可恢复，清空记录不可恢复" = "Clearing history is reversible. Clearing records is permanent.";
+"超限或过期的旧记录将永久删除" = "Old records are permanently deleted when expired or over limits.";
 "点击组合键重新录制，按 Esc 取消" = "Click a shortcut to record a new one. Press Esc to cancel.";
 "点按窗口" = "Click a window";
 "空格切换模式 · Esc 取消" = "Space to switch · Esc to cancel";
@@ -200,3 +200,10 @@
 "记录 %d 条" = "Records (%d)";
 "返回主面板" = "Back to History";
 "跨应用智能去重" = "Smart deduplication across apps";
+"存储容量守卫" = "Storage limits";
+"守卫已关闭" = "Limits off";
+"守卫已开启" = "Limits on";
+"已达容量提醒线" = "Storage warning";
+"有效占用" = "Used pages";
+"开启存储容量守卫？超限的旧记录将永久删除。" = "Enable storage limits? Old records over the limits will be permanently deleted.";
+"记录上限 %d 条" = "Record limit: %d";
