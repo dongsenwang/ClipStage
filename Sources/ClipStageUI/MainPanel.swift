@@ -75,7 +75,7 @@ import ClipStageStore
     let menu = NSMenu()
     for (title, action) in [
       ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
-      ("置顶或取消", #selector(pin)), ("反选", #selector(invertSelection)), ("删除选定（%d 项）", #selector(demote)),
+      ("置顶或取消", #selector(pin)), ("全选", #selector(selectAllHistory)), ("反选", #selector(invertSelection)), ("删除选定（%d 项）", #selector(demote)),
     ] {
       menu.addItem(withTitle: L(title), action: action, keyEquivalent: "").target = self
     }
@@ -235,6 +235,20 @@ import ClipStageStore
         return
       }
       let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      if modifiers == .command, event.keyCode == 0, let field = search.currentEditor(), firstResponder === field {
+        field.selectAll(nil)
+        return
+      }
+      if firstResponder === list.table {
+        if modifiers == .command && event.keyCode == 0 {
+          selectAllHistory()
+          return
+        }
+        if modifiers == .shift && [125, 126].contains(event.keyCode) {
+          list.table.extendSelection(by: event.keyCode == 125 ? 1 : -1)
+          return
+        }
+      }
       if modifiers == [.command, .shift] {
         if event.keyCode == 35 {
           toggleAbove()
@@ -328,6 +342,10 @@ import ClipStageStore
       mutate { try store.setPinned(row.id, !row.pinned) }
       if let index = list.rows.firstIndex(where: { $0.id == row.id }) { list.select(index) }
     }
+  }
+  @objc func selectAllHistory() {
+    makeFirstResponder(list.table)
+    list.table.selectAll(nil)
   }
   @objc func invertSelection() {
     let indexes = IndexSet(integersIn: list.rows.indices).subtracting(list.table.selectedRowIndexes)

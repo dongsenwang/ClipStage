@@ -367,6 +367,33 @@ extension MainPanel {
     _ = table.menu(for: try event(0, .rightMouseDown, []))
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     defaults.set(savedClick, forKey: "singleClickPaste")
+    func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
+      let chars = code == 0 ? "a" : (code == 125 ? "\u{f701}" : "\u{f700}")
+      guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+        characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
+      else { throw CocoaError(.fileReadUnknown) }
+      sendEvent(key)
+    }
+    makeFirstResponder(table)
+    try historyKey(125, .shift)
+    try historyKey(125, .shift)
+    guard table.selectedRowIndexes == [0,1,2] else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(126, .shift)
+    guard table.selectedRowIndexes == [0,1] else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(0, .command)
+    guard table.numberOfSelectedRows == list.rows.count,
+      menu?.items.contains(where: { $0.action == #selector(selectAllHistory) }) == true
+    else { throw CocoaError(.fileReadUnknown) }
+    list.select(0)
+    makeFirstResponder(search)
+    guard let field = search.currentEditor() else { throw CocoaError(.fileReadUnknown) }
+    field.string = "ClipStage"
+    field.selectedRange = NSRange(location: 0, length: 0)
+    try historyKey(0, .command)
+    guard field.selectedRange.length == 9, table.numberOfSelectedRows == 1 else { print("FAIL search select"); throw CocoaError(.fileReadUnknown) }
+    field.string = ""
+    print("PASS select all and shift range growth and reversal")
     print("PASS multi-selection, contextual menu, inversion and viewer opacity")
     try render(self, "history")
     appearance = NSAppearance(named: .aqua)

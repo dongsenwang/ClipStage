@@ -104,6 +104,7 @@ import ImageIO
     documentView = table
   }
   func show(_ items: [ClipRow], select id: String? = nil) {
+    table.resetRange()
     let prior = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     rows = items
     var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
@@ -153,9 +154,23 @@ private final class HistoryCell: NSTableCellView {
   }
 }
 final class HistoryTable: NSTableView {
+  private var rangeEnds: (anchor: Int, cursor: Int)?
+  func resetRange() { rangeEnds = nil }
+  func extendSelection(by delta: Int) {
+    guard numberOfRows > 0 else { return }
+    let start = max(0, selectedRow)
+    let (anchor, cursor) = rangeEnds ?? (start, start)
+    let end = min(numberOfRows - 1, max(0, cursor + delta))
+    let range = min(anchor, end)...max(anchor, end)
+    selectRowIndexes(IndexSet(integersIn: range), byExtendingSelection: false)
+    rangeEnds = (anchor, end)
+    scrollRowToVisible(end)
+  }
   // Use the initiating event, not global modifier state left by the panel shortcut.
   private(set) var plainMouseClick = false
   override func mouseDown(with event: NSEvent) {
+    window?.makeFirstResponder(self)
+    resetRange()
     if event.type == .leftMouseDown, !event.modifierFlags.intersection([.control, .command]).isEmpty {
       let index = row(at: convert(event.locationInWindow, from: nil))
       guard index >= 0 else { return }
@@ -183,6 +198,7 @@ extension HistoryListView: NSTableViewDelegate {
     table.enumerateAvailableRowViews { view, index in
       (view.view(atColumn: 0) as? HistoryCell)?.chosen = self.table.selectedRowIndexes.contains(index)
     }
+    table.resetRange()
     changed()
   }
 }
