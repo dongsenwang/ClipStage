@@ -144,3 +144,7 @@ codesign --verify --strict --verbose=2 /Applications/ClipStage.app
 - 本机链接器提示 Command Line Tools 的 Developer/usr/lib 和 Developer/Library/Frameworks 搜索路径不存在。编译和运行正常，仍有警告。
 - 轮询可能合并间隔短于采样周期的复制。大型图像归一化、数据库读写和主动清理仍会占用主线程。应用只保存已支持的文本、RTF、HTML、PNG、TIFF 和文件 URL 表示。
 - 自动粘贴等待前台目标恢复，并检查剪贴板代次。系统事件已发出也无法保证目标应用接受粘贴。无辅助功能权限时可手动按 ⌘V。
+
+## 0.2.5 内测验证（2026-12-15）
+
+本批源码的 Release 构建、128 项检查和 Release 自测通过。设置重置使用会话指定的偏好域，OCR 与翻译复制使用会话剪贴板。缩略图目录在写入时收紧为 0700，新写 PNG 为 0600。Release 自测依赖 DesignChecks，保留该入口。已有 0.2.5 DMG 早于本批修复。M1 仅内测，常驻能耗降至旧版 1% 的目标移至 M2。
