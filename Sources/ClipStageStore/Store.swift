@@ -228,9 +228,12 @@ extension Store {
     package var thumbs: URL { dbURL.deletingLastPathComponent().appendingPathComponent("thumbs",isDirectory:true) }
     package func thumbnail(_ data:Data,id:String) throws {
         guard UUID(uuidString:id) != nil else { return }
-        try FileManager.default.createDirectory(at:thumbs,withIntermediateDirectories:true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: thumbs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: thumbs.path)
         let url = thumbs.appendingPathComponent(id+".png")
         try data.write(to:url,options:.atomic)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         try db.write { try $0.execute(sql:"UPDATE clip SET thumbPath = ? WHERE id = ?",arguments:[url.path,id]) }
     }
     package func removeOrphans() throws {

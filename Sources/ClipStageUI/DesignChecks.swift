@@ -168,7 +168,7 @@ extension MainPanel {
     viewer = originalViewer
     print("PASS pinned history, thumbnail, restore and independent image windows")
     let editor = CaptureEditor(
-      image, region: .init(x: 0, y: 0, width: 900, height: 440), allowScroll: true)
+      image, region: .init(x: 0, y: 0, width: 900, height: 440), allowScroll: true, board: poller.board)
     var reselected = false
     editor.reselect = { reselected = true }
     editor.orderFrontRegardless()

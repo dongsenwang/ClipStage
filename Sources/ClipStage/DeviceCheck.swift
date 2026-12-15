@@ -154,7 +154,7 @@
             input.clearContents()
             input.setString("show-selection", forType: .string)
             try await Task.sleep(for: .milliseconds(250))
-            try await CaptureSession(defaults: prefs).verifySelection(window, content: content)
+            try await CaptureSession(defaults: prefs, board: input).verifySelection(window, content: content)
             input.clearContents()
             try await Task.sleep(for: .milliseconds(180))
             let shot = try ClipPayload.image(image)

@@ -21,8 +21,10 @@ import Vision
   lazy var undoButton = tool("arrow.uturn.backward", "撤销") { [weak self] in self?.undoStep() }
   lazy var longButton = Button("滚动长图") { [weak self] in self?.record() }
   lazy var shareButton = tool("square.and.arrow.up", "分享") { [weak self] in self?.share() }
+  let board: NSPasteboard
   let defaults: UserDefaults
-  init(_ image: CGImage, region: CGRect, allowScroll: Bool, defaults: UserDefaults = .standard) {
+  init(_ image: CGImage, region: CGRect, allowScroll: Bool, board: NSPasteboard, defaults: UserDefaults = .standard) {
+    self.board = board
     self.defaults = defaults
     self.region = region
     canvas = MarkupCanvas(image)
@@ -284,7 +286,7 @@ import Vision
         if !source.isEmpty { alert.addButton(withTitle: L("复制")) }
         alert.beginSheetModal(for: self) { response in
           if response == .alertSecondButtonReturn {
-            PasteboardWriter.write([("public.utf8-plain-text", Data(result.utf8))])
+            PasteboardWriter.copyRecognitionResult(result, to: self.board)
           }
         }
       } catch { if isVisible { report(error) } }

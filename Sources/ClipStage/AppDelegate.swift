@@ -51,7 +51,7 @@ import ScreenCaptureKit
                 #if DEVICE_CHECK
                 if CommandLine.arguments.contains("--qa-reopen") {
                     guard try instance.claim(in:dir,delegate:self) else { exit(0) }
-                    let live = Session(store,board,prefs)
+                    let live = Session(store,board,prefs, domain: domain)
                     session = live
                     print("READY")
                     fflush(stdout)
@@ -65,7 +65,7 @@ import ScreenCaptureKit
                     exit(0)
                 }
                 #endif
-                let test = Session(store, board, prefs)
+                let test = Session(store, board, prefs, domain: domain)
                 if CommandLine.arguments.contains("--idle") {
                     prefs.set(true, forKey: "guided")
                     if CommandLine.arguments.contains("--light") {
@@ -86,7 +86,7 @@ import ScreenCaptureKit
                 }
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             } else {
-                let live = Session(store, .general, .standard)
+                let live = Session(store, .general, .standard, domain: Bundle.main.bundleIdentifier ?? "app.clipstage.mac")
                 session = live
                 live.start()
             }
@@ -108,6 +108,7 @@ import ScreenCaptureKit
 @MainActor final class Session: NSObject {
     let store: Store
     let defaults: UserDefaults
+    let preferenceDomain: PreferenceDomain
     let board: NSPasteboard
     var limit = 20
     var days = 3
@@ -143,8 +144,8 @@ import ScreenCaptureKit
             guard let self else { return }
             encoding?.cancel()
             stages.closeAll()
-            if LoginItem.isEnabled { do { try LoginItem.set(false) } catch { report(error) } }
-            defaults.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "app.clipstage.mac")
+            if board.name == .general, LoginItem.isEnabled { do { try LoginItem.set(false) } catch { report(error) } }
+            preferenceDomain.reset()
             shortcuts.bind()
             refreshLanguage()
         }
@@ -164,7 +165,7 @@ import ScreenCaptureKit
     private var captureController: CaptureSession?
     var capture: CaptureSession {
         if let captureController { return captureController }
-        let controller = CaptureSession(defaults: defaults)
+        let controller = CaptureSession(defaults: defaults, board: board)
         controller.denied = { [weak self] in self?.settings.show(6) }
         controller.received = { [weak self] image, pin in self?.screenshot(image, pin: pin) }
         captureController = controller
@@ -181,7 +182,8 @@ import ScreenCaptureKit
         init(_ generation:Int) { expected = generation }
     }
     private var copyBatch: CaptureBatch?
-    init(_ store: Store, _ board: NSPasteboard, _ defaults: UserDefaults) {
+    init(_ store: Store, _ board: NSPasteboard, _ defaults: UserDefaults, domain: String) {
+        preferenceDomain = PreferenceDomain(defaults, name: domain)
         self.store = store
         self.board = board
         self.defaults = defaults
@@ -363,6 +365,12 @@ import ScreenCaptureKit
             settings.chooseLanguage("system")
             guard menu.items.first?.title == defaultTitle else { throw CocoaError(.fileReadUnknown) }
             print("PASS language en, zh-Hans, system and menu refresh")
+        }
+        if board.name != .general {
+            defaults.set(true, forKey: "resetProbe")
+            settings.reset()
+            guard !defaults.bool(forKey: "resetProbe") else { throw CocoaError(.fileWriteUnknown) }
+            print("PASS isolated settings reset")
         }
         settings.close()
         if CommandLine.arguments.contains("--render") {

@@ -26,11 +26,24 @@ import ClipStageStore
       }
     }
   #endif
+  let domain = UUID().uuidString
+  let other = UUID().uuidString
+  guard let prefs = UserDefaults(suiteName: domain), let control = UserDefaults(suiteName: other)
+  else { throw CocoaError(.fileReadUnknown) }
+  defer {
+    prefs.removePersistentDomain(forName: domain)
+    control.removePersistentDomain(forName: other)
+  }
+  prefs.set(true, forKey: "resetProbe")
+  control.set(true, forKey: "resetProbe")
+  PreferenceDomain(prefs, name: domain).reset()
+  check(!prefs.bool(forKey: "resetProbe") && control.bool(forKey: "resetProbe"), "仅重置指定偏好域")
   let board = NSPasteboard.withUniqueName()
+  check(PasteboardWriter.copyRecognitionResult("OCR 译文", to: board)
+    && board.string(forType: .string) == "OCR 译文"
+    && board.types?.contains(PasteboardPoller.marker) == true, "识别与翻译复制到指定板")
+  board.clearContents()
   defer { board.releaseGlobally() }
-  let suite = UUID().uuidString
-  guard let prefs = UserDefaults(suiteName: suite) else { throw CocoaError(.fileReadUnknown) }
-  defer { prefs.removePersistentDomain(forName: suite) }
   let poller = PasteboardPoller(board, defaults: prefs)
   prefs.set(0.25, forKey: "pollInterval")
   poller.start()
@@ -197,6 +210,13 @@ import ClipStageStore
   check(
     NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: thumb)))?.pixelsWide == 512,
     "缩略图限制为 512 px")
+  func mode(_ path: String) throws -> Int? {
+    try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+  }
+  check(try mode(store.thumbs.path) == 0o700 && mode(thumb) == 0o600, "缩略图目录及文件权限")
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.thumbs.path)
+  try store.thumbnail(Data(contentsOf: URL(fileURLWithPath: thumb)), id: imageRow.id)
+  check(try mode(store.thumbs.path) == 0o700 && mode(thumb) == 0o600, "修正既有缩略图目录权限")
   try store.hardDelete(imageRow.id)
   try store.removeOrphans()
   check(!FileManager.default.fileExists(atPath: thumb), "删除图片无残留缩略图")

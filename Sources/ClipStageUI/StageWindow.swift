@@ -380,7 +380,7 @@ private final class Handle: NSView {
   func fontToggle() {
     mono.toggle()
     text.font =
-      mono ? .monospacedSystemFont(ofSize: 12.5, weight: .regular) : .systemFont(ofSize: 14)
+      mono ? .monospacedSystemFont(ofSize: 12.5, weight: .regular) : .systemFont(ofSize: 13.5)
   }
   func pair(_ overlay: Bool) { manager?.pair(self, overlay: overlay) }
   func copyAll() {

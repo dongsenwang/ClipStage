@@ -26,7 +26,7 @@ import PackageDescription
             .executableTarget(name: "ClipStage", dependencies: ["ClipStageUI", "ClipStageKit", "ClipStageStore"]),
             .executableTarget(
                 name: "ClipStageChecks",
-                dependencies: ["ClipStageCore", "ClipStageStore", "ClipStageKit", "ClipStageUI"]),
+                dependencies: ["ClipStageCore", "ClipStageStore", "ClipStageKit"]),
         ]
     )
 

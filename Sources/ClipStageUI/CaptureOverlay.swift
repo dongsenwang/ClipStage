@@ -26,7 +26,11 @@ import ScreenCaptureKit
   package var received: (CGImage, Bool) -> Void = { _, _ in }
   package var denied: () -> Void = {}
   private let defaults: UserDefaults
-  package init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+  private let board: NSPasteboard
+  package init(defaults: UserDefaults, board: NSPasteboard) {
+    self.defaults = defaults
+    self.board = board
+  }
   package func begin(window: Bool, scrolling: Bool = false) {
     if let recorder {
       recorder.orderFrontRegardless()
@@ -276,7 +280,7 @@ import ScreenCaptureKit
     _ image: CGImage, region: CGRect, sample: (() async throws -> CGImage)?,
     allowReselect: Bool = true
   ) {
-    let panel = CaptureEditor(image, region: region, allowScroll: sample != nil, defaults: defaults)
+    let panel = CaptureEditor(image, region: region, allowScroll: sample != nil, board: board, defaults: defaults)
     editor = panel
     panel.cancel = { [weak self] in
       self?.editor?.stopWork()

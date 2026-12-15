@@ -2,6 +2,10 @@
 import AppKit
 
 @MainActor package enum PasteboardWriter {
+    @discardableResult package static func copyRecognitionResult(_ text: String, to board: NSPasteboard) -> Bool {
+        write([(NSPasteboard.PasteboardType.string.rawValue, Data(text.utf8))], to: board)
+    }
+
     static func split(_ key: String) -> (Int, NSPasteboard.PasteboardType) {
         let parts = key.split(separator: ":", maxSplits: 1)
         if parts.count == 2, let n = Int(parts[0]) { return (n, .init(String(parts[1]))) }

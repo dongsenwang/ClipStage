@@ -104,7 +104,7 @@ private final class StageImage: NSImageView {
         .paragraphStyle, value: style, range: NSRange(location: 0, length: text.string.utf16.count))
       text.font =
         row.codeStyle
-        ? .monospacedSystemFont(ofSize: 12.5, weight: .regular) : .systemFont(ofSize: 14)
+        ? .monospacedSystemFont(ofSize: 12.5, weight: .regular) : .systemFont(ofSize: 13.5)
       text.textColor = .labelColor
       if let data = assets.first(where: { $0.0.hasSuffix("public.rtf") })?.1,
         let rich = NSAttributedString(rtf: data, documentAttributes: nil), rich.length > 0
