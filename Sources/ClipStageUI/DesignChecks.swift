@@ -5,6 +5,8 @@ import ClipStageStore
 import PDFKit
 import QuickLookUI
 import Translation
+import Vision
+import CoreImage
 
 extension CaptureLanguages {
   package static func verifyTranslationRoutes() throws {
@@ -93,6 +95,24 @@ extension MainPanel {
 
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
     guard poller.board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
+    let payload = "clipstage-qr-check"
+    guard let symbol = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(payload.utf8)])?.outputImage
+    else { throw CocoaError(.fileReadUnknown) }
+    let extent = symbol.extent.insetBy(dx: -5, dy: -5)
+    let padded = symbol.composited(over: CIImage(color: .white).cropped(to: extent))
+      .transformed(by: .init(scaleX: 10, y: 10))
+    guard let qrImage = CIContext().createCGImage(padded, from: padded.extent)
+    else { throw CocoaError(.fileReadUnknown) }
+    let qr = VNDetectBarcodesRequest()
+    qr.symbologies = [.qr]
+    try VNImageRequestHandler(cgImage: qrImage).perform([qr])
+    let codes = (qr.results ?? []).compactMap { $0.payloadStringValue }
+    let combined = CaptureEditor.recognitionResult("OCR", codes: codes)
+    guard codes == [payload], combined == "OCR\n\n" + L("二维码") + "\n" + payload,
+      PasteboardWriter.copyRecognitionResult(combined, to: poller.board),
+      poller.board.string(forType: .string) == combined,
+      poller.board.types?.contains(PasteboardPoller.marker) == true else { throw CocoaError(.fileReadUnknown) }
+    print("PASS Vision QR and OCR private board")
     try store.reset()
     toggle()
     try render(self, "empty")
@@ -406,7 +426,7 @@ extension MainPanel {
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     defaults.set(savedClick, forKey: "singleClickPaste")
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-      let chars = code == 0 ? "a" : (code == 125 ? "\u{f701}" : "\u{f700}")
+      let chars = [0: "a", 19: "2", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
@@ -431,6 +451,29 @@ extension MainPanel {
     try historyKey(0, .command)
     guard field.selectedRange.length == 9, table.numberOfSelectedRows == 1 else { print("FAIL search select"); throw CocoaError(.fileReadUnknown) }
     field.string = ""
+    try historyKey(19, .command)
+    guard isVisible, poller.board.changeCount == multiGeneration else { throw CocoaError(.fileReadUnknown) }
+    let second = list.rows[1].text
+    makeFirstResponder(table)
+    try historyKey(19, .command)
+    guard !isVisible, poller.board.string(forType: .string) == second else { throw CocoaError(.fileReadUnknown) }
+    toggle()
+    makeFirstResponder(table)
+    let indices = IndexSet(list.rows.indices.filter { list.rows[$0].kind == "text" }.prefix(2))
+    table.selectRowIndexes(indices, byExtendingSelection: false)
+    let joined = indices.compactMap { list.rows[$0].text }.joined(separator: "\n")
+    try historyKey(36, .shift)
+    guard indices.count == 2, !isVisible, poller.board.string(forType: .string) == joined,
+      poller.board.types?.contains(PasteboardPoller.marker) == true else { throw CocoaError(.fileReadUnknown) }
+    toggle()
+    search.stringValue = "no-such-result"
+    controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    guard !list.rows.isEmpty else { throw CocoaError(.fileReadUnknown) }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+    guard list.rows.isEmpty else { print("FAIL debounce"); throw CocoaError(.fileReadUnknown) }
+    search.stringValue = ""
+    filter()
+    print("PASS list shortcuts, search focus and debounce")
     print("PASS select all and shift range growth and reversal")
     print("PASS multi-selection, contextual menu, inversion and viewer opacity")
     try render(self, "history")

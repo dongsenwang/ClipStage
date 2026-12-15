@@ -29,7 +29,11 @@ import ClipStageStore
   var regularSize = NSSize.zero
   var regularMinimum = NSSize.zero
   var regularMaximum = NSSize.zero
-  var rows = [ClipRow]()
+  private var pendingSearch: Task<Void, Never>?
+  private var searchIndex = [String]()
+  var rows = [ClipRow]() {
+    didSet { searchIndex = rows.map { ($0.text ?? $0.title).localizedLowercase } }
+  }
   package var viewer: (ClipRow) -> Void = { _ in }
   package var stage: (ClipRow) -> Void = { _ in }
   package var settings: () -> Void = {}
@@ -180,6 +184,8 @@ import ClipStageStore
     }
   }
   package override func close() {
+    pendingSearch?.cancel()
+    pendingSearch = nil
     hoverDetail.dismiss()
     openingID = UUID()
     openingTime = nil
@@ -214,13 +220,23 @@ import ClipStageStore
       }
     } catch { report(error) }
   }
-  package func controlTextDidChange(_ obj: Notification) { filter() }
+  package func controlTextDidChange(_ obj: Notification) {
+    pendingSearch?.cancel()
+    pendingSearch = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+      self?.filter()
+    }
+  }
   @objc func filter() {
+    pendingSearch?.cancel()
+    pendingSearch = nil
     hoverDetail.dismiss()
     let scope = HistoryScope(rawValue: filters.selectedSegment) ?? .all
-    let query = search.stringValue
-    let result = rows.filter {
-      scope.matches(kind: $0.kind, title: $0.title, text: $0.text, query: query)
+    let query = search.stringValue.localizedLowercase
+    let result = rows.enumerated().compactMap { i, row -> ClipRow? in
+      guard scope.matches(kind: row.kind, title: row.title, text: nil, query: ""),
+        query.isEmpty || searchIndex[i].localizedCaseInsensitiveContains(query) else { return nil }
+      return row
     }
     list.show(result, select: result.max { $0.lastCopiedAt < $1.lastCopiedAt }?.id)
     workspace.update()
@@ -246,7 +262,21 @@ import ClipStageStore
         field.selectAll(nil)
         return
       }
+      if pendingSearch != nil && (firstResponder === list.table || [36, 76, 125, 126].contains(event.keyCode)) {
+        filter()
+      }
       if firstResponder === list.table {
+        if modifiers == .command, let key = event.charactersIgnoringModifiers,
+          key.count == 1, let number = Int(key), (1...9).contains(number) {
+          guard !event.isARepeat, list.rows.indices.contains(number - 1) else { return }
+          list.select(number - 1)
+          paste()
+          return
+        }
+        if modifiers == .shift && [36, 76].contains(event.keyCode) {
+          if !event.isARepeat { pasteSelection(plain: true) }
+          return
+        }
         if modifiers == .command && event.keyCode == 0 {
           selectAllHistory()
           return
@@ -381,7 +411,9 @@ import ClipStageStore
       reload()
     } catch { report(error) }
   }
-  @objc package func paste() {
+  @objc package func paste() { pasteSelection(plain: false) }
+
+  private func pasteSelection(plain: Bool) {
     let rows = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
     guard !rows.isEmpty else { return }
     do {
@@ -389,7 +421,13 @@ import ClipStageStore
       guard clips.allSatisfy({ !$0.isEmpty }) else { throw CocoaError(.fileReadUnknown) }
       let board = poller.board
       let target = targetApp
-      var steps = PasteboardWriter.batch(clips)
+      var steps: [PasteboardWriter.Assets]
+      if plain {
+        guard let text = PasteboardWriter.plainText(clips) else { NSSound.beep(); return }
+        steps = [text]
+      } else {
+        steps = PasteboardWriter.batch(clips)
+      }
       #if STORE_BUILD
         let automatic = false
       #else

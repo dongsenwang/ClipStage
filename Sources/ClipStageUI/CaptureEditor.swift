@@ -85,7 +85,7 @@ import Vision
     color.widthAnchor.constraint(equalToConstant: 24).isActive = true
     let save = tool("square.and.arrow.down", "另存为") { [weak self] in self?.save() }
     let pin = tool("pin", "钉为对比层") { [weak self] in self?.accept(true) }
-    let recognize = tool("text.viewfinder", "提取文字") { [weak self] in self?.recognize(false) }
+    let recognize = tool("text.viewfinder", "提取文字和二维码") { [weak self] in self?.recognize(false) }
     let translate = tool("character.bubble", "翻译") { [weak self] in self?.recognize(true) }
     let confirm = Button("完成") { [weak self] in self?.accept(false) }
     confirm.primaryStyle()
@@ -240,8 +240,16 @@ import Vision
     } catch { report(error) }
   }
   private var recognition: Task<Void, Never>?
+  static func recognitionResult(_ text: String, codes: [String]) -> String {
+    guard !codes.isEmpty else { return text }
+    let section = ([L("二维码")] + codes).joined(separator: "\n")
+    return text.isEmpty ? section : text + "\n\n" + section
+  }
+
+  private var barcodeRequest: VNDetectBarcodesRequest?
   private var activeRequest: VNRecognizeTextRequest?
   func stopWork() {
+    barcodeRequest?.cancel()
     activeRequest?.cancel()
     recognition?.cancel()
   }
@@ -272,6 +280,7 @@ import Vision
     status.stringValue = L("正在识别…")
     recognition = Task {
       defer {
+        barcodeRequest = nil
         activeRequest = nil
         recognition = nil
         refresh()
@@ -281,13 +290,18 @@ import Vision
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = CaptureLanguages.recognition(defaults)
         activeRequest = request
-        let source = try await Task.detached(priority: .userInitiated) {
-          try VNImageRequestHandler(cgImage: image).perform([request])
-          return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
-            separator: "\n")
+        let barcode = VNDetectBarcodesRequest()
+        barcode.symbologies = [.qr]
+        barcodeRequest = barcode
+        let (source, codes) = try await Task.detached(priority: .userInitiated) {
+          let requests: [VNRequest] = translate ? [request] : [request, barcode]
+          try VNImageRequestHandler(cgImage: image).perform(requests)
+          let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+          let codes = (barcode.results ?? []).compactMap { $0.payloadStringValue }.filter { !$0.isEmpty }
+          return (text, codes)
         }.value
-        guard isVisible else { return }
-        var result = source
+        guard isVisible, !Task.isCancelled else { return }
+        var result = Self.recognitionResult(source, codes: codes)
         if translate && !source.isEmpty {
           guard let language = NLLanguageRecognizer.dominantLanguage(for: source)?.rawValue else {
             presentTranslationGuide(.unsupported, source: source)
@@ -314,21 +328,21 @@ import Vision
         }
         guard isVisible, !Task.isCancelled else { return }
         let alert = NSAlert()
-        alert.messageText = L(translate ? "翻译" : "提取文字")
+        alert.messageText = L(translate ? "翻译" : "提取文字和二维码")
         let area = NSTextView.scrollableTextView()
         area.frame.size = .init(width: 380, height: 220)
         let field = area.documentView as? NSTextView
-        field?.string = result.isEmpty ? L("未识别到文字") : result
+        field?.string = result.isEmpty ? L(translate ? "未识别到文字" : "未识别到文字或二维码") : result
         field?.isEditable = false
         alert.accessoryView = area
         alert.addButton(withTitle: L("完成"))
-        if !source.isEmpty { alert.addButton(withTitle: L("复制")) }
+        if !result.isEmpty { alert.addButton(withTitle: L("复制")) }
         alert.beginSheetModal(for: self) { response in
           if response == .alertSecondButtonReturn {
             PasteboardWriter.copyRecognitionResult(result, to: self.board)
           }
         }
-      } catch { if isVisible { report(error) } }
+      } catch { if isVisible && !Task.isCancelled { report(error) } }
     }
   }
 }

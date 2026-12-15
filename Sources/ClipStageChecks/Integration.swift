@@ -52,6 +52,12 @@ import ClipStageStore
     check(fileBatch.count == 1 && PasteboardWriter.write(fileBatch[0], to: board)
       && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == urls, "批量文件重新编号并保序")
     let image = [("public.png", Data([1,2]))]
+    let rtf = ("public.rtf", Data(#"{\rtf1\ansi hello}"#.utf8))
+    let stripped = PasteboardWriter.plainText([[rtf], one + [rtf]]) ?? []
+    check(PasteboardWriter.write(stripped, to: board) && board.string(forType: .string) == "hello\n一"
+      && board.types?.contains(.rtf) == false && board.types?.contains(PasteboardPoller.marker) == true,
+      "纯文本多选去格式并附来源标记")
+    check(PasteboardWriter.plainText([one, image]) == nil, "无文字时不部分覆盖剪贴板")
     let steps = PasteboardWriter.batch([image, one, image])
     check(steps.count == 3 && steps[1].first?.1 == one.first?.1 && steps.allSatisfy {
       PasteboardWriter.write($0, to: board) && board.types?.contains(PasteboardPoller.marker) == true

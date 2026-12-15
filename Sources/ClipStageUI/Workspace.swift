@@ -376,6 +376,7 @@ final class PreviewText: NSTextView {
     destination.stringValue = first == nil ? (panel.poller.pausedByUser ? L("暂停采集") : "") : ""
     compare.bezelColor = first == nil ? nil : .controlAccentColor
     paste.bezelColor = first == nil ? .controlAccentColor : nil
-    paste.toolTip = panel.targetApp?.localizedName
+    paste.toolTip = [panel.targetApp?.localizedName, L("列表中按 ⇧↩ 使用纯文本，⌘1–9 使用第 1 至 9 项")]
+      .compactMap { $0 }.joined(separator: "\n")
   }
 }

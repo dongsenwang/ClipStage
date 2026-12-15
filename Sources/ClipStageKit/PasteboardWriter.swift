@@ -48,6 +48,26 @@ extension PasteboardWriter {
         return result
     }
 
+    // Reject the entire selection if any item has no usable text representation.
+    package static func plainText(_ clips: [Assets]) -> Assets? {
+        var lines = [String]()
+        for clip in clips {
+            let groups = Dictionary(grouping: clip) { split($0.0).0 }
+            guard !groups.isEmpty else { return nil }
+            for index in groups.keys.sorted() {
+                let items = groups[index] ?? []
+                let plain = items.first { split($0.0).1 == .string }?.1
+                let rich = items.first { split($0.0).1 == .rtf }?.1
+                guard let value = plain.flatMap({ String(data: $0, encoding: .utf8) })
+                    ?? rich.flatMap({ NSAttributedString(rtf: $0, documentAttributes: nil)?.string })
+                else { return nil }
+                lines.append(value)
+            }
+        }
+        guard !lines.isEmpty else { return nil }
+        return [(NSPasteboard.PasteboardType.string.rawValue, Data(lines.joined(separator: "\n").utf8))]
+    }
+
     package static func batch(_ clips: [Assets]) -> [Assets] {
         guard clips.count > 1 else { return clips }
         let all = combined(clips)
