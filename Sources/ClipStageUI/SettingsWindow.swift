@@ -116,13 +116,26 @@ import ClipStageStore
     line.heightAnchor.constraint(greaterThanOrEqualToConstant: 27).isActive = true
     return line
   }
-  private func singleClickPreference() -> NSView {
+  private func pasteTriggerPreference() -> NSView {
     #if STORE_BUILD
-      let title = "单击历史条目立即复制"
+      let title = "复制触发方式"
     #else
-      let title = "单击历史条目立即粘贴"
+      let title = "粘贴触发方式"
     #endif
-    return preference("cursorarrow.click", "singleClickPaste", title)
+    let control = NSPopUpButton()
+    control.addItems(withTitles: PasteTriggerMode.allCases.map { L($0.title) })
+    control.selectItem(at: PasteTriggerMode.allCases.firstIndex(of: PasteTriggerMode.read(defaults)) ?? 0)
+    control.setAccessibilityLabel(L(title))
+    control.setAccessibilityIdentifier("general.pasteTriggerMode")
+    control.target = self
+    control.action = #selector(changePasteTrigger)
+    return settingLine("cursorarrow.click", title, control)
+  }
+
+  @objc private func changePasteTrigger(_ control: NSPopUpButton) {
+    guard PasteTriggerMode.allCases.indices.contains(control.indexOfSelectedItem) else { return }
+    defaults.set(PasteTriggerMode.allCases[control.indexOfSelectedItem].rawValue, forKey: PasteTriggerMode.key)
+    changed()
   }
 
   func preference(_ symbol: String, _ key: String, _ title: String) -> NSView {
@@ -381,7 +394,7 @@ import ClipStageStore
     case 0:
       views = [
         languageControl(), login(), preference("menubar.rectangle", "menu", "显示菜单栏图标"),
-        singleClickPreference(),
+        pasteTriggerPreference(),
         preference("leaf", "textOnly", "轻量常驻 · 后台仅采集纯文本"),
         preference("keyboard", "historyKeysOnly", "仅注册历史快捷键"),
         slider("limit", "历史条数", 5...100),

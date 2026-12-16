@@ -488,6 +488,7 @@ import ScreenCaptureKit
         days = min(30, max(1, defaults.integer(forKey: "days")))
         history?.limit = limit
         history?.days = days
+        history?.refreshPasteTrigger()
         if poller.pausedByUser != defaults.bool(forKey: "paused") {
             poller.pausedByUser = defaults.bool(forKey: "paused")
             if poller.pausedByUser { poller.stop() } else if suspended.isEmpty { poller.start() }

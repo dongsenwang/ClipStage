@@ -179,8 +179,24 @@ final class PreviewText: NSTextView {
     owner.records.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     destination.setContentCompressionResistancePriority(.init(100), for: .horizontal)
     destination.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    let pasteSlot = NSView()
+    pasteSlot.addSubview(paste)
+    paste.translatesAutoresizingMaskIntoConstraints = false
+    #if STORE_BUILD
+      let wideTitle = String(format: L("复制 %d 项 ↩"), 9999)
+    #else
+      let wideTitle = String(format: L("粘贴 %d 项 ↩"), 9999)
+    #endif
+    let pasteWidth = ceil((wideTitle as NSString).size(withAttributes: [.font: paste.font ?? NSFont.systemFont(ofSize: 13)]).width) + 22
+    NSLayoutConstraint.activate([
+      pasteSlot.widthAnchor.constraint(equalToConstant: max(64, pasteWidth)),
+      pasteSlot.heightAnchor.constraint(equalToConstant: 28),
+      paste.leadingAnchor.constraint(equalTo: pasteSlot.leadingAnchor),
+      paste.trailingAnchor.constraint(equalTo: pasteSlot.trailingAnchor),
+      paste.centerYAnchor.constraint(equalTo: pasteSlot.centerYAnchor),
+    ])
     let bottom = stack([
-      recordsGroup, compare, swap, cancel, destination, flexibleGap(), float, paste,
+      recordsGroup, compare, swap, cancel, destination, flexibleGap(), float, pasteSlot,
     ])
     bottom.spacing = 6
     for item in [compare, float, paste] { item.controlSize = .regular }
@@ -283,10 +299,11 @@ final class PreviewText: NSTextView {
     menu?.items.last?.title = title
     menu?.items.last?.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemRed])
     #if STORE_BUILD
-      paste.title = L(selectedCount > 1 ? "批量复制 ↩" : "复制 ↩")
+      paste.title = selectedCount > 1 ? String(format: L("复制 %d 项 ↩"), selectedCount) : L("复制 ↩")
     #else
-      paste.title = L(selectedCount > 1 ? "批量粘贴 ↩" : "粘贴 ↩")
+      paste.title = selectedCount > 1 ? String(format: L("粘贴 %d 项 ↩"), selectedCount) : L("粘贴 ↩")
     #endif
+    paste.isHidden = panel.pasteTrigger != .confirm
     menu?.items.first?.title = paste.title
     paste.setAccessibilityLabel(paste.title)
     let empty = row == nil

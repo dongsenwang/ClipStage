@@ -80,6 +80,24 @@ import ClipStageStore
   lazy var hoverDetail = HoverDetail(self)
   var mini: MiniPanel?
   let toast = ToastHUD()
+  var pasteTrigger: PasteTriggerMode { PasteTriggerMode.read(defaults) }
+  private var modifierPasteSelection: [String]?
+  private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control]
+
+  private var selectedHistory: [ClipRow] {
+    list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
+  }
+
+  package func refreshPasteTrigger() {
+    modifierPasteSelection = nil
+    workspace.update()
+  }
+
+  private var canAutomaticallyPaste: Bool {
+    pasteTrigger == .auto && mini == nil && isVisible && !busy && attachedSheet == nil
+      && NSApp.modalWindow == nil && !list.table.exporting && !quickLookActive && workspace.first == nil
+  }
+
   private var removedBatches = [(ids: [String], pinned: Set<String>)]()
   var staysAbove = false
   var regularSize = NSSize.zero
@@ -153,7 +171,7 @@ import ClipStageStore
   // AppKit also changes selection during search, reload and keyboard navigation.
   // Only a click on a real row may commit a paste.
   @objc private func clickHistory(_ table: NSTableView) {
-    guard defaults.bool(forKey: "singleClickPaste") else { return }
+    guard canAutomaticallyPaste else { return }
     commitClick(table)
   }
   @objc private func doubleClickHistory(_ table: NSTableView) {
@@ -168,7 +186,7 @@ import ClipStageStore
   }
 
   func copyOnly() {
-    let rows = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
+    let rows = selectedHistory
     guard !rows.isEmpty else { return }
     do {
       let steps = try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) })
@@ -217,6 +235,7 @@ import ClipStageStore
     }
   }
   package override func resignKey() {
+    modifierPasteSelection = nil
     super.resignKey()
     guard !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
       isVisible, poller.isPanelOpen
@@ -245,6 +264,7 @@ import ClipStageStore
     }
   }
   package override func close() {
+    modifierPasteSelection = nil
     closeQuickLook(focus: false)
     pendingSearch?.cancel()
     pendingSearch = nil
@@ -316,6 +336,22 @@ import ClipStageStore
     workspace.update()
   }
   package override func sendEvent(_ event: NSEvent) {
+    let selectionKeys = event.modifierFlags.intersection(Self.selectionModifiers)
+    if event.type == .flagsChanged, selectionKeys.isEmpty, let pending = modifierPasteSelection {
+      modifierPasteSelection = nil
+      if canAutomaticallyPaste, firstResponder === list.table, NSEvent.pressedMouseButtons == 0,
+         selectedHistory.map(\.id) == pending {
+        paste()
+        return
+      }
+    }
+    if event.type == .keyDown, event.keyCode == 53, modifierPasteSelection != nil {
+      modifierPasteSelection = nil
+      return
+    }
+    if [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .keyDown].contains(event.type) {
+      modifierPasteSelection = nil
+    }
     if event.type == .keyDown {
       let editing = firstResponder as? NSTextView
       if editing?.hasMarkedText() == true || (event.keyCode == 49 && editing != nil) {
@@ -328,10 +364,17 @@ import ClipStageStore
       hoverDetail.dismiss()
       if escape { return }
     }
-    if event.type == .leftMouseDown, event.modifierFlags.contains(.control), attachedSheet == nil,
-      list.table.visibleRect.contains(list.table.convert(event.locationInWindow, from: nil)) {
-      list.table.mouseDown(with: event)
-      return
+    if event.type == .leftMouseDown, !selectionKeys.isEmpty, attachedSheet == nil, mini == nil {
+      let point = list.table.convert(event.locationInWindow, from: nil)
+      if list.table.visibleRect.contains(point), list.table.row(at: point) >= 0 {
+        let selectionBefore = list.table.selectedRowIndexes
+        list.table.mouseDown(with: event)
+        if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2,
+           list.table.selectedRowIndexes != selectionBefore {
+          modifierPasteSelection = selectedHistory.map(\.id)
+        }
+        return
+      }
     }
     if event.type == .keyDown {
       let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -561,7 +604,7 @@ import ClipStageStore
   @objc package func paste() { pasteSelection(plain: false) }
 
   private func pasteSelection(plain: Bool) {
-    let rows = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
+    let rows = selectedHistory
     guard !rows.isEmpty else { return }
     do {
       let clips = try rows.map { try store.assets(for: $0.id) }

@@ -139,6 +139,7 @@ import ClipStageKit
     excerpt.isHidden = preview.image != nil || !files.isHidden
     preview.isEnabled = panel.current != nil
     pasteButton.isEnabled = panel.current != nil
+    pasteButton.isHidden = panel.pasteTrigger != .confirm
     preview.toolTip = L("在新视窗中打开")
     preview.setAccessibilityLabel(L("在新视窗中打开") + " " + label)
   }

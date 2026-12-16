@@ -51,6 +51,17 @@ import ClipStageStore
       ("public.file-url", Data(urls[0].utf8))], [("public.file-url", Data(urls[2].utf8))]])
     check(fileBatch.count == 1 && PasteboardWriter.write(fileBatch[0], to: board)
       && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == urls, "批量文件重新编号并保序")
+    let attachmentText = ("public.utf8-plain-text", Data("File description".utf8))
+    let annotatedFile = [("public.file-url", Data(urls[0].utf8)), attachmentText]
+    let annotatedFiles = try PasteboardWriter.batch([annotatedFile,
+      [("public.file-url", Data(urls[1].utf8)), attachmentText]])
+    let annotatedMedia = try PasteboardWriter.batch([annotatedFile, [("public.png", Data([1, 2]))]])
+    check(annotatedFiles.count == 1 && PasteboardWriter.write(annotatedFiles[0], to: board)
+      && board.pasteboardItems?.map({ $0.string(forType: .fileURL) }) == Array(urls.prefix(2))
+      && annotatedMedia.count == 1 && PasteboardWriter.write(annotatedMedia[0], to: board)
+      && board.pasteboardItems?.count == 2
+      && board.pasteboardItems?.last?.string(forType: .fileURL)?.hasSuffix(".png") == true,
+      "附带文本的文件与文件或图片均合并成单次文件批次")
     let image = [("public.png", Data([1,2]))]
     let rtf = ("public.rtf", Data(#"{\rtf1\ansi hello}"#.utf8))
     let stripped = PasteboardWriter.plainText([[rtf], one + [rtf]]) ?? []

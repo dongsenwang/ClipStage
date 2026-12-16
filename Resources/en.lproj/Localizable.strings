@@ -163,8 +163,6 @@
 "截图、拼接、对比和文字识别按需启动" = "Capture, stitching, stages and text recognition run on demand.";
 "跟随系统" = "System";
 "界面语言" = "Language";
-"单击历史条目立即粘贴" = "Paste a history item on click release";
-"单击历史条目立即复制" = "Copy a history item on click release";
 "点选内容区或拖动框选" = "Click a region or drag to select";
 "自动选区" = "Auto selection";
 "请在同一个窗口内框选滚动区域" = "Select a scrolling area inside one window";
@@ -212,8 +210,6 @@
 "翻译暂时不可用，请稍后重试或复制原文。" = "Translation is unavailable. Try again later or copy the original text.";
 "复制原文" = "Copy Original Text";
 "当前目标不可用" = "Current target unavailable";
-"批量粘贴 ↩" = "Paste All ↩";
-"批量复制 ↩" = "Copy All ↩";
 "二维码" = "QR Codes";
 "提取文字和二维码" = "Extract Text and QR Codes";
 "未识别到文字或二维码" = "No text or QR codes detected";
@@ -251,3 +247,10 @@
 "已取消置顶" = "Unpinned";
 "已移入记录 · ⌘Z 撤销" = "Moved to Records · ⌘Z to undo";
 "已撤销移除" = "Removal undone";
+"粘贴触发方式" = "Paste trigger";
+"复制触发方式" = "Copy trigger";
+"确认按钮" = "Confirm with button";
+"双击直达" = "Double-click";
+"一键自动" = "Automatic";
+"粘贴 %d 项 ↩" = "Paste %d Items ↩";
+"复制 %d 项 ↩" = "Copy %d Items ↩";

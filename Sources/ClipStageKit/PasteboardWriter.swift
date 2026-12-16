@@ -107,9 +107,7 @@ extension PasteboardWriter {
         }
         let media = clips.map { clip -> Assets? in
             let files = fileURLs(clip)
-            if !files.isEmpty && clip.allSatisfy({ split($0.0).1 == .fileURL }) {
-                return files.count == clip.count ? files : nil
-            }
+            if !files.isEmpty { return files }
             let png = clip.filter { split($0.0).1 == .png }.sorted { split($0.0).0 < split($1.0).0 }
             return png.isEmpty ? nil : png
         }
