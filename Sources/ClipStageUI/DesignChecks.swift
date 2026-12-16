@@ -379,6 +379,28 @@ extension MainPanel {
       }
     }
 
+    try open(.doubleClick)
+    try clickTestRow(0)
+    try sendEvent(mouse(.leftMouseDown, point(1), flags: .command))
+    let beforeDoubleClick = board.changeCount
+    let expectedDoubleClick = text(in: 0...1)
+    try clickTestRow(1)
+    guard isVisible, table.selectedRowIndexes == [0, 1], board.changeCount == beforeDoubleClick
+    else { print("FAIL first click collapsed multi-selection"); throw CocoaError(.fileReadUnknown) }
+    try clickTestRow(1, count: 2)
+    guard !isVisible, board.string(forType: .string) == expectedDoubleClick
+    else { print("FAIL selected row double-click lost a batch item"); throw CocoaError(.fileReadUnknown) }
+
+    try open(.doubleClick)
+    try clickTestRow(0)
+    try sendEvent(mouse(.leftMouseDown, point(1), flags: .command))
+    try clickTestRow(1)
+    try waitForDesignState("single click collapses multi-selection after the double-click interval") {
+      table.selectedRowIndexes == [1]
+    }
+    guard isVisible, board.string(forType: .string) == list.rows[1].text else { throw CocoaError(.fileReadUnknown) }
+    print("PASS double-click preserves selection, single click collapses after the system interval")
+
     try open(.auto)
     list.select(0)
     let expectedShift = text(in: 0...3)

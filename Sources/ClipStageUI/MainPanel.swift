@@ -90,6 +90,7 @@ import ClipStageStore
   }
 
   package func refreshPasteTrigger() {
+    list.table.cancelPendingSingleClick()
     modifierPasteSelection = nil
     workspace.update()
   }
@@ -153,6 +154,7 @@ import ClipStageStore
     list.table.target = self
     list.table.action = #selector(clickHistory(_:))
     list.table.doubleAction = #selector(doubleClickHistory(_:))
+    list.table.preservesSelectionForDoubleClick = { [weak self] in self?.pasteTrigger == .doubleClick }
     list.table.modifierSelectionCommitted = { [weak self] in
       guard let self else { return }
       modifierPasteSelection = nil
@@ -191,12 +193,12 @@ import ClipStageStore
     else { syncExplicitSelection() }
   }
   @objc private func doubleClickHistory(_ table: NSTableView) {
-    commitClick(table)
+    commitClick(table, allowsMultiple: pasteTrigger == .doubleClick)
   }
-  private func commitClick(_ table: NSTableView) {
-    guard let clicked = list.table.committedClickRow, table.numberOfSelectedRows == 1,
-      isVisible, attachedSheet == nil, workspace.first == nil,
-      clicked == table.selectedRow
+  private func commitClick(_ table: NSTableView, allowsMultiple: Bool = false) {
+    guard let clicked = list.table.committedClickRow, table.isRowSelected(clicked),
+      allowsMultiple || table.numberOfSelectedRows == 1,
+      isVisible, attachedSheet == nil, workspace.first == nil
     else { return }
     paste()
   }
@@ -271,6 +273,7 @@ import ClipStageStore
     }
   }
   package override func resignKey() {
+    list.table.cancelPendingSingleClick()
     modifierPasteSelection = nil
     super.resignKey()
     guard !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
@@ -300,6 +303,7 @@ import ClipStageStore
     }
   }
   package override func close() {
+    list.table.cancelPendingSingleClick()
     modifierPasteSelection = nil
     closeQuickLook(focus: false)
     pendingSearch?.cancel()

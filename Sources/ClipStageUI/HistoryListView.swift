@@ -241,10 +241,49 @@ final class HistoryTable: NSTableView {
   var startDrag: (([NSDraggingItem], NSEvent) -> Void)?
   var modifierSelectionCommitted: (() -> Void)?
   var marqueeCommitted: (() -> Void)?
+  var preservesSelectionForDoubleClick: (() -> Bool)?
+  private var pendingSingleClick: Timer?
   private var marquee: HistoryMarquee?
   var marqueeRect: NSRect? { marquee?.frame }
   private(set) var selectionAnchor: Int?
   private var rangeCursor: Int?
+
+  func cancelPendingSingleClick() {
+    pendingSingleClick?.invalidate()
+    pendingSingleClick = nil
+  }
+
+  private func sendClickAction(_ action: Selector?, row: Int) {
+    committedClickRow = row
+    defer { committedClickRow = nil }
+    if let action { sendAction(action, to: target) }
+  }
+
+  private func handleClick(on row: Int, count: Int) {
+    if preservesSelectionForDoubleClick?() == true, numberOfSelectedRows > 1, isRowSelected(row) {
+      if count == 2 {
+        sendClickAction(doubleAction, row: row)
+        return
+      }
+      if count == 1 {
+        let selection = selectedRowIndexes
+        let timer = Timer(timeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self else { return }
+            self.pendingSingleClick = nil
+            guard self.window?.isVisible == true, !self.exporting, self.selectedRowIndexes == selection else { return }
+            self.selectRowIndexes([row], byExtendingSelection: false)
+            self.sendClickAction(self.action, row: row)
+          }
+        }
+        pendingSingleClick = timer
+        RunLoop.main.add(timer, forMode: .common)
+        return
+      }
+    }
+    selectRowIndexes([row], byExtendingSelection: false)
+    sendClickAction(count == 2 ? doubleAction : action, row: row)
+  }
 
   private func trackSelectedDrag(_ down: NSEvent, clicked: Int) {
     guard let window else { return }
@@ -255,11 +294,7 @@ final class HistoryTable: NSTableView {
       let dy = event.locationInWindow.y - down.locationInWindow.y
       if event.type == .leftMouseUp {
         guard hypot(dx, dy) < 4 else { return }
-        selectRowIndexes([clicked], byExtendingSelection: false)
-        committedClickRow = clicked
-        defer { committedClickRow = nil }
-        let clickAction = down.clickCount == 2 ? doubleAction : action
-        if let clickAction { sendAction(clickAction, to: target) }
+        handleClick(on: clicked, count: down.clickCount)
         return
       }
       guard hypot(dx, dy) >= 4 else { continue }
@@ -293,9 +328,13 @@ final class HistoryTable: NSTableView {
     rangeCursor = nil
   }
 
-  func resetSelectionAnchor() { setSelectionAnchor(nil) }
+  func resetSelectionAnchor() {
+    cancelPendingSingleClick()
+    setSelectionAnchor(nil)
+  }
 
   override func selectRowIndexes(_ indexes: IndexSet, byExtendingSelection extend: Bool) {
+    cancelPendingSingleClick()
     super.selectRowIndexes(indexes, byExtendingSelection: extend)
     setSelectionAnchor(selectedRow >= 0 ? selectedRow : nil)
   }
@@ -376,13 +415,10 @@ final class HistoryTable: NSTableView {
           completed = true
         } else if clicked >= 0 {
           // A click in the trailing margin still behaves like a click on the row.
-          selectRowIndexes([clicked], byExtendingSelection: false)
-          setSelectionAnchor(clicked)
-          if !down.modifierFlags.contains(.option) {
-            committedClickRow = clicked
-            defer { committedClickRow = nil }
-            let clickAction = down.clickCount == 2 ? doubleAction : action
-            if let clickAction { sendAction(clickAction, to: target) }
+          if down.modifierFlags.contains(.option) {
+            selectRowIndexes([clicked], byExtendingSelection: false)
+          } else {
+            handleClick(on: clicked, count: down.clickCount)
           }
         }
         return
@@ -400,9 +436,13 @@ final class HistoryTable: NSTableView {
 
   // Use the initiating event, not global modifier state left by the panel shortcut.
   private(set) var exporting = false
-  func beganDragging() { exporting = true }
+  func beganDragging() {
+    cancelPendingSingleClick()
+    exporting = true
+  }
   func endedDragging() { exporting = false }
   override func mouseDown(with event: NSEvent) {
+    cancelPendingSingleClick()
     window?.makeFirstResponder(self)
     guard event.type == .leftMouseDown else { super.mouseDown(with: event); return }
     let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
@@ -437,6 +477,7 @@ final class HistoryTable: NSTableView {
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
+    cancelPendingSingleClick()
     let index = row(at: convert(event.locationInWindow, from: nil))
     guard index >= 0 else { return nil }
     guard event.type != .leftMouseDown || !event.modifierFlags.contains(.control) else { return nil }
