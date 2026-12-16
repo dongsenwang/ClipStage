@@ -2,6 +2,7 @@ import AppKit
 import ClipStageKit
 
 @MainActor final class PermissionDragTile: NSView, NSDraggingSource {
+  let canDrag = Bundle.main.bundleURL.pathExtension.lowercased() == "app"
   private let appIcon: NSImage = {
     if let url = Bundle.main.url(forResource: "ClipStage", withExtension: "icns"),
        let image = NSImage(contentsOf: url) { return image }
@@ -23,7 +24,10 @@ import ClipStageKit
     addSubview(name)
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
-    setAccessibilityLabel(L("拖动 ClipStage 到权限列表"))
+    setAccessibilityIdentifier("permission.dragTile")
+    setAccessibilityLabel(canDrag ? L("拖动 ClipStage 到权限列表") : "ClipStage")
+    setAccessibilityHelp(L(canDrag ? "拖到系统设置列表，再打开对应权限" : "当前未运行应用包，无法拖拽，请打开系统设置"))
+    setAccessibilityEnabled(canDrag)
   }
   required init?(coder: NSCoder) { nil }
   override func viewDidChangeEffectiveAppearance() {
@@ -39,7 +43,7 @@ import ClipStageKit
     return item
   }
   override func mouseDragged(with event: NSEvent) {
-    guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+    guard canDrag else { return }
     let item = NSDraggingItem(pasteboardWriter: payload())
     item.setDraggingFrame(NSRect(x: 14, y: 8, width: 48, height: 48), contents: appIcon)
     beginDraggingSession(with: [item], event: event, source: self)
@@ -49,17 +53,20 @@ import ClipStageKit
   }
 }
 
-@MainActor final class PermissionCard: NSPanel {
+@MainActor package final class PermissionCard: NSPanel {
   private static var active: PermissionCard?
   private let granted: () -> Bool
   private var timer: Timer?
   private var dockAttempts = 0
   private(set) var checking = false
-  let tile = PermissionDragTile(frame: NSRect(x: 100, y: 16, width: 200, height: 64))
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
+  let arrow = NSImageView()
+  let message = caption("", 13, .medium)
+  let settingsButton = Button("打开系统设置") {}
+  let tile = PermissionDragTile(frame: NSRect(x: 100, y: 54, width: 200, height: 64))
+  package override var canBecomeKey: Bool { false }
+  package override var canBecomeMain: Bool { false }
 
-  static func open(_ permission: Perm) {
+  package static func open(_ permission: Perm) {
     active?.close()
     guard NSWorkspace.shared.open(permission.settingsURL), !permission.isGranted else { return }
     let card = PermissionCard(permission) { permission.isGranted }
@@ -68,7 +75,7 @@ import ClipStageKit
   }
   init(_ permission: Perm, granted: @escaping () -> Bool) {
     self.granted = granted
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 164),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 202),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     isReleasedWhenClosed = false
     level = .floating
@@ -81,17 +88,24 @@ import ClipStageKit
     hasShadow = true
     let root = surface(20)
     contentView = root
-    let arrow = NSImageView(image: NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: nil)!)
+    arrow.image = NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: nil)
+    arrow.setAccessibilityElement(false)
     arrow.symbolConfiguration = .init(pointSize: 26, weight: .medium)
     arrow.contentTintColor = .systemBlue
-    arrow.frame = NSRect(x: 180, y: 122, width: 40, height: 34)
-    let message = caption(permission == .screenRecording
-      ? "将 ClipStage 拖到上方列表以允许录屏" : "将 ClipStage 拖到上方列表以允许辅助功能", 13, .medium)
+    arrow.frame = NSRect(x: 180, y: 160, width: 40, height: 34)
+    let prompt = permission == .screenRecording
+      ? "将 ClipStage 拖到上方列表以允许录屏" : "将 ClipStage 拖到上方列表以允许辅助功能"
+    message.stringValue = L(tile.canDrag ? prompt : "当前未运行应用包，无法拖拽，请打开系统设置")
+    settingsButton.run = { NSWorkspace.shared.open(permission.settingsURL) }
+    settingsButton.frame = NSRect(x: 90, y: 10, width: 220, height: 32)
+    settingsButton.setAccessibilityElement(true)
+    settingsButton.setAccessibilityIdentifier("permission.openSettings")
+    settingsButton.setAccessibilityHelp(L(permission == .screenRecording ? "屏幕录制" : "辅助功能"))
     message.alignment = .center
-    message.frame = NSRect(x: 6, y: 90, width: 388, height: 24)
+    message.frame = NSRect(x: 6, y: 128, width: 388, height: 24)
     let dismiss = tool("xmark.circle.fill", "关闭") { [weak self] in self?.close() }
-    dismiss.frame = NSRect(x: 12, y: 122, width: 28, height: 28)
-    for view in [arrow, message, tile, dismiss] as [NSView] { root.addSubview(view) }
+    dismiss.frame = NSRect(x: 12, y: 160, width: 28, height: 28)
+    for view in [arrow, message, tile, dismiss, settingsButton] as [NSView] { root.addSubview(view) }
   }
   func present(dock: Bool = true) {
     timer?.invalidate()
@@ -121,24 +135,35 @@ import ClipStageKit
     guard dockAttempts > 0 else { return }
     dockAttempts -= 1
     guard let process = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first,
-      let top = NSScreen.screens.first?.frame.maxY,
       let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[String: Any]] else { return }
-    for info in windows where info[kCGWindowOwnerPID as String] as? Int32 == process.processIdentifier {
-      guard info[kCGWindowLayer as String] as? Int == 0,
-        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 300, rect.height > 200 else { continue }
-      let bottom = top - rect.maxY
-      guard let area = NSScreen.screens.first(where: {
-        $0.frame.contains(CGPoint(x: rect.midX, y: top - rect.midY))
-      })?.visibleFrame else { continue }
-      setFrameOrigin(.init(x: max(area.minX, min(rect.midX - frame.width/2, area.maxX - frame.width)),
-        y: max(area.minY, min(bottom - frame.height - 8, area.maxY - frame.height))))
-      dockAttempts = 0
-      return
+    let candidates = windows.compactMap { info -> CGRect? in
+      guard info[kCGWindowOwnerPID as String] as? Int32 == process.processIdentifier,
+            info[kCGWindowLayer as String] as? Int == 0,
+            let bounds = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
+      return CGRect(dictionaryRepresentation: bounds)
     }
+    guard let target = Self.dockFrame(windows: candidates, mainHeight: CGDisplayBounds(CGMainDisplayID()).height,
+      areas: NSScreen.screens.map { $0.visibleFrame }, size: frame.size) else { return }
+    setFrameOrigin(target.origin)
+    dockAttempts = 0
   }
-  override func close() {
+
+  nonisolated static func dockFrame(windows: [CGRect], mainHeight: CGFloat, areas: [CGRect], size: CGSize) -> CGRect? {
+    // Quartz uses the top left of the primary display, independent of screen enumeration.
+    let candidates = windows.filter { $0.width >= 32 && $0.height >= 32 && !$0.isInfinite }
+    guard let window = candidates.max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
+    let cocoa = CGRect(x: window.minX, y: mainHeight - window.maxY, width: window.width, height: window.height)
+    func overlap(_ area: CGRect) -> CGFloat {
+      let part = area.intersection(cocoa)
+      return part.isNull ? 0 : part.width * part.height
+    }
+    guard let area = areas.max(by: { overlap($0) < overlap($1) }), overlap(area) > 0 else { return nil }
+    let x = max(area.minX, min(cocoa.midX - size.width / 2, area.maxX - size.width))
+    let y = max(area.minY, min(cocoa.minY - size.height - 8, area.maxY - size.height))
+    return CGRect(origin: CGPoint(x: x, y: y), size: size)
+  }
+  package override func close() {
     timer?.invalidate()
     timer = nil
     checking = false

@@ -177,7 +177,13 @@ import ScreenCaptureKit
     var capture: CaptureSession {
         if let captureController { return captureController }
         let controller = CaptureSession(defaults: defaults, board: board)
-        controller.denied = { [weak self] in self?.settings.show(6) }
+        controller.denied = { [weak self] in
+            guard let self else { return }
+            settings.show(6)
+            if board.name == .general && !CommandLine.arguments.contains("--self-test") {
+                PermissionCard.open(.screenRecording)
+            }
+        }
         controller.received = { [weak self] image, pin in self?.screenshot(image, pin: pin) }
         captureController = controller
         return controller

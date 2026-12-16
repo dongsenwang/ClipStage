@@ -972,6 +972,24 @@ extension CaptureEditor {
   guard card.isVisible, card.checking, !card.canBecomeKey, card.collectionBehavior.contains(.canJoinAllSpaces),
     payload.types == [.fileURL], payload.string(forType: .fileURL) == Bundle.main.bundleURL.absoluteString,
     NSPasteboard.general.changeCount == before else { throw CocoaError(.fileReadUnknown) }
+  let left = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+  let above = CGRect(x: 0, y: 900, width: 1440, height: 900)
+  let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+  let windows = [CGRect(x: 50, y: 30, width: 120, height: 90),
+                 CGRect(x: -1200, y: 100, width: 800, height: 400),
+                 CGRect(x: 0, y: 0, width: 1, height: 500000)]
+  guard PermissionCard.dockFrame(windows: windows, mainHeight: 900, areas: [above, left, primary],
+          size: card.frame.size)?.origin == CGPoint(x: -1000, y: 190),
+        PermissionCard.dockFrame(windows: [CGRect(x: 300, y: -800, width: 600, height: 400)],
+          mainHeight: 900, areas: [left, primary, above], size: card.frame.size)?.origin == CGPoint(x: 400, y: 1090),
+        !card.arrow.isAccessibilityElement(), card.tile.accessibilityIdentifier() == "permission.dragTile",
+        card.tile.accessibilityLabel() != nil, card.tile.accessibilityHelp() != nil,
+        card.settingsButton.accessibilityLabel() == L("打开系统设置"),
+        card.settingsButton.isEnabled, card.settingsButton.isAccessibilityElement(),
+        card.tile.canDrag == (Bundle.main.bundleURL.pathExtension.lowercased() == "app"),
+        card.tile.canDrag || card.message.stringValue == L("当前未运行应用包，无法拖拽，请打开系统设置")
+  else { print("FAIL permission docking or accessibility"); throw CocoaError(.fileReadUnknown) }
+  print("PASS permission card negative coordinates, fallback and accessibility")
   try render(card, "permission-card")
   granted = true
   RunLoop.current.run(until: Date().addingTimeInterval(1.5))
