@@ -123,12 +123,15 @@ extension MainPanel {
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
     else { throw CocoaError(.fileReadUnknown) }
     let image = try ClipPayload.image(cg).save(store, source: nil)
-    let urls = ["matrix-a", "matrix-b"].map { URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent($0) }
+    let urls = ["matrix-a.png", "matrix-b"].map { URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent($0) }
     let files = try urls.map { url in
       try ClipPayload(kind: "files", text: url.path, assets: [("public.file-url", Data(url.absoluteString.utf8))])
         .save(store, source: nil)
     }
-    let combinations = [[text], [image], files, [image, text, files[0]]]
+    guard let cropped = cg.cropping(to: CGRect(x: 0, y: 0, width: 6, height: 6))
+    else { throw CocoaError(.fileReadUnknown) }
+    let secondImage = try ClipPayload.image(cropped).save(store, source: nil)
+    let combinations = [[text], [image], files, [image, text, files[0]], [image, secondImage]]
     let originalHistory = try store.activeClips(limit: 100)
 
     func keys(_ type: NSEvent.EventType, _ code: UInt16) throws -> NSEvent {
@@ -181,6 +184,31 @@ extension MainPanel {
               sendEvent(click)
             }
           }
+          if kind >= 3 {
+            guard board.changeCount == openingChange, board.string(forType: .string) == "matrix sentinel"
+            else { print("FAIL invalid selection sync", label); throw CocoaError(.fileReadUnknown) }
+            func assertRejected(_ action: () throws -> Void) throws {
+              try action()
+              guard isVisible, board.changeCount == openingChange, !list.table.exporting
+              else { print("FAIL invalid selection action", label); throw CocoaError(.fileReadUnknown) }
+            }
+            try assertRejected { copyOnly() }
+            try assertRejected { paste() }
+            let table = list.table
+            table.scrollRowToVisible(first)
+            let row = table.rect(ofRow: first)
+            let point = table.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+            guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point,
+              modifierFlags: [], timestamp: 0, windowNumber: windowNumber, context: nil,
+              eventNumber: 0, clickCount: 1, pressure: 1),
+              let action = table.menu(for: event)?.items.first?.action, action == #selector(paste)
+            else { throw CocoaError(.fileReadUnknown) }
+            try assertRejected { NSApp.sendAction(action, to: self, from: table) }
+            try assertRejected { try clickTestRow(first, count: 2) }
+            try assertRejected { try clickTestRow(first, movement: 4) }
+            close()
+            continue
+          }
           guard board.changeCount != openingChange, board.types?.contains(PasteboardPoller.marker) == true,
                 isVisible
           else { print("FAIL matrix selection", label); throw CocoaError(.fileReadUnknown) }
@@ -193,13 +221,13 @@ extension MainPanel {
           case 2:
             let expected = urls.map(\.absoluteString).sorted()
             let actual = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) }.sorted()
-            guard actual == expected else { throw CocoaError(.fileReadUnknown) }
-          default:
-            let items = board.pasteboardItems ?? []
-            guard items.contains(where: { $0.data(forType: .png) != nil }),
-                  items.contains(where: { $0.string(forType: .string) == phrase }),
-                  items.contains(where: { $0.string(forType: .fileURL) == urls[0].absoluteString })
+            let beforeDrag = board.changeCount
+            let writers = list.table.writersForSelection?().compactMap { $0 as? NSURL }
+            guard actual == expected, writers?.compactMap(\.absoluteString).sorted() == expected,
+                  board.changeCount == beforeDrag + 1,
+                  board.pasteboardItems?.compactMap({ $0.string(forType: .fileURL) }).sorted() == expected
             else { throw CocoaError(.fileReadUnknown) }
+          default: break
           }
           poller.poll(source: "test")
           guard try store.activeClips(limit: 100) == originalHistory else { throw CocoaError(.fileReadUnknown) }
@@ -218,7 +246,7 @@ extension MainPanel {
     sendEvent(try keys(.keyDown, 125))
     guard current?.id == text.id, board.string(forType: .string) == phrase
     else { print("FAIL arrow clipboard sync"); throw CocoaError(.fileReadUnknown) }
-    print("PASS clipboard matrix: 2 trigger modes × 3 entry routes × 4 selections, plus arrow sync")
+    print("PASS clipboard matrix: 2 trigger modes × 3 entry routes × 5 selections and invalid action guards, plus arrow sync")
   }
 
   package func verifyHistoryRangeAndMarquee() throws {
@@ -321,6 +349,13 @@ extension MainPanel {
       table.selectedRowIndexes == [1]
     }
     guard isVisible, board.string(forType: .string) == list.rows[1].text else { throw CocoaError(.fileReadUnknown) }
+    selectAllHistory()
+    guard table.selectedRowIndexes == IndexSet(integersIn: 0...4),
+          board.string(forType: .string) == text(in: 0...4) else { throw CocoaError(.fileReadUnknown) }
+    list.select(0)
+    invertSelection()
+    guard table.selectedRowIndexes == IndexSet(integersIn: 1...4),
+          board.string(forType: .string) == text(in: 1...4) else { throw CocoaError(.fileReadUnknown) }
     print("PASS double-click preserves selection, single click collapses after the system interval")
 
     try open(.confirm)
@@ -453,12 +488,18 @@ extension MainPanel {
           workspace.brand.frame.width == 26
     else { print("FAIL shared app icon"); throw CocoaError(.fileReadUnknown) }
     let generalBeforeDrag = NSPasteboard.general.changeCount
-    guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" }),
-          let writer = list.dragWriters(for: pictureIndex).first as? NSURL,
+    guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" })
+    else { throw CocoaError(.fileReadUnknown) }
+    list.select(pictureIndex)
+    guard let writer = list.table.writersForSelection?().first as? NSURL,
           writer.isFileURL, writer.host == nil, writer.pathExtension == "png",
           let path = writer.path,
           let png = try store.assets(for: list.rows[pictureIndex].id).first(where: { $0.0 == "public.png" })?.1,
           try Data(contentsOf: URL(fileURLWithPath: path)) == png,
+          try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600,
+          try FileManager.default.attributesOfItem(atPath: URL(fileURLWithPath: path)
+            .deletingLastPathComponent().path)[.posixPermissions] as? Int == 0o700,
+          poller.board.data(forType: .png) == png,
           NSPasteboard.general.changeCount == generalBeforeDrag
     else { print("FAIL native image drag"); throw CocoaError(.fileReadUnknown) }
     let area = CGRect(x: -1200, y: 40, width: 1100, height: 800)
@@ -762,22 +803,13 @@ extension MainPanel {
     let generationBefore = NSPasteboard.general.changeCount
     guard let colorIndex = list.rows.firstIndex(where: { $0.text == "#12ABEF" }),
           let fileIndex = list.rows.firstIndex(where: { $0.kind == "files" }),
-          list.dragWriters(for: fileIndex).compactMap({ $0 as? NSURL }).map(\.absoluteString)
-            == fixtures.map(\.absoluteString),
-          (list.dragWriters(for: colorIndex).first as? NSString) == "#12ABEF",
-          NSPasteboard.general.changeCount == generationBefore else { print("FAIL drag"); throw CocoaError(.fileReadUnknown) }
-    guard let imageIndex = list.rows.firstIndex(where: { $0.kind == "image" }) else { throw CocoaError(.fileReadUnknown) }
-    let pair = IndexSet([fileIndex, colorIndex, imageIndex])
-    list.table.selectRowIndexes(pair, byExtendingSelection: false)
-    guard list.table.exportWriters().count == fixtures.count + 2, list.table.selectedRowIndexes == pair,
-          NSPasteboard.general.changeCount == generationBefore,
           let link = list.rows.firstIndex(where: { $0.isLink }) else { throw CocoaError(.fileReadUnknown) }
     let textRows = IndexSet([colorIndex, link])
     list.table.selectRowIndexes(textRows, byExtendingSelection: false)
-    let textWriters = list.table.exportWriters()
-    guard textWriters.count == 1,
-          (textWriters.first?.1 as? NSString) as String? == textRows.compactMap({ list.rows[$0].text }).joined(separator: "\n"),
-          NSPasteboard.general.changeCount == generationBefore
+    let textWriters = list.table.writersForSelection?() ?? []
+    let dragText = textRows.compactMap { list.rows[$0].text }.joined(separator: "\n")
+    guard textWriters.count == 1, (textWriters.first as? NSString) as String? == dragText,
+          poller.board.string(forType: .string) == dragText, NSPasteboard.general.changeCount == generationBefore
     else { print("FAIL combined text drag"); throw CocoaError(.fileReadUnknown) }
     let dragBoardChange = poller.board.changeCount
     list.select(fileIndex)
@@ -794,7 +826,8 @@ extension MainPanel {
     list.table.startDrag = nil
     list.table.endedDragging()
     guard nativeDragImage, draggedItems == fixtures.count, list.table.selectedRowIndexes == [fileIndex],
-          isVisible, poller.board.changeCount == dragBoardChange,
+          isVisible, poller.board.changeCount == dragBoardChange + 1,
+          poller.board.pasteboardItems?.compactMap({ $0.string(forType: .fileURL) }) == fixtures.map(\.absoluteString),
           NSPasteboard.general.changeCount == generationBefore
     else { print("FAIL single-row drag tracking"); throw CocoaError(.fileReadUnknown) }
     list.select(link)
@@ -812,7 +845,6 @@ extension MainPanel {
     print("PASS shared app icon, native drag images, combined text drag, screen clamp and swatch")
     try verifyClickPreference()
     let table = list.table
-    let multiGeneration = poller.board.changeCount
     func event(_ i: Int, _ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
       let rect = table.rect(ofRow: i)
       guard let e = NSEvent.mouseEvent(with: type,
@@ -826,7 +858,7 @@ extension MainPanel {
     sendEvent(try event(2, .leftMouseDown, .control))
     sendEvent(try event(1, .leftMouseDown, .control))
     let menu = table.menu(for: try event(0, .rightMouseDown, []))
-    guard isVisible, multiGeneration != poller.board.changeCount, table.selectedRowIndexes == [0,2],
+    guard isVisible, table.selectedRowIndexes == [0,2],
       menu?.items.filter({ $0.isSeparatorItem }).count == 2,
       menu?.items.first?.action == #selector(paste),
       menu?.items.first?.title == workspace.paste.title,

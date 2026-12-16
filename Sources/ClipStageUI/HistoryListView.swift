@@ -39,26 +39,7 @@ import ClipStageKit
   var selected: ClipRow? {
     rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
   }
-  func dragWriters(for row: Int) -> [NSPasteboardWriting] {
-    guard rows.indices.contains(row) else { return [] }
-    let clip = rows[row]
-    let data = assets(clip.id)
-    switch clip.kind {
-    case "image":
-      guard let png = data.first(where: { $0.0.hasSuffix("public.png") })?.1,
-            let url = try? PNGExport.materialize(png) else { return [] }
-      return [URL(fileURLWithPath: url.path) as NSURL]
-    case "files":
-      return PasteboardWriter.nativeFileURLs(data)
-    default:
-      guard let bytes = PasteboardWriter.plainText([data])?.first?.1 ?? clip.text.map({ Data($0.utf8) }),
-            let value = String(data: bytes, encoding: .utf8) else { return [] }
-      return [value as NSString]
-    }
-  }
-
-  var assets: (String) -> [(String, Data)] = { _ in [] }
-  private lazy var source = DragSource(tableView: table) {
+  private lazy var source = NSTableViewDiffableDataSource<Int, String>(tableView: table) {
     [weak self] table, _, index, id in
     guard let row = self?.rowByID[id] else { return NSView() }
     let key = NSUserInterfaceItemIdentifier("history")
@@ -140,8 +121,6 @@ import ClipStageKit
     table.delegate = self
     table.setDraggingSourceOperationMask(.copy, forLocal: false)
     table.setDraggingSourceOperationMask([], forLocal: true)
-    table.writersForRow = { [weak self] row in self?.dragWriters(for: row) ?? [] }
-    source.owner = self
     table.style = .plain
     table.allowsMultipleSelection = true
     table.selectionHighlightStyle = .none
@@ -227,16 +206,7 @@ private final class HistoryMarquee: NSView {
 }
 
 final class HistoryTable: NSTableView {
-  func exportWriters() -> [(Int, NSPasteboardWriting)] {
-    let exports = selectedRowIndexes.map { row in (row, writersForRow?(row) ?? []) }
-    let text = exports.compactMap { _, writers in writers.count == 1 ? writers.first as? NSString : nil }
-    if exports.count > 1, let first = exports.first, text.count == exports.count {
-      return [(first.0, text.map { $0 as String }.joined(separator: "\n") as NSString)]
-    }
-    return exports.flatMap { row, writers in writers.map { (row, $0) } }
-  }
-
-  var writersForRow: ((Int) -> [NSPasteboardWriting])?
+  var writersForSelection: (() -> [NSPasteboardWriting])?
   private(set) var committedClickRow: Int?
   var startDrag: (([NSDraggingItem], NSEvent) -> Void)?
   var modifierSelectionCommitted: (() -> Void)?
@@ -297,9 +267,9 @@ final class HistoryTable: NSTableView {
         return
       }
       guard hypot(dx, dy) >= 4 else { continue }
-      let items = exportWriters().map { index, writer in
+      let items = (writersForSelection?() ?? []).map { writer in
         let item = NSDraggingItem(pasteboardWriter: writer)
-        let rowFrame = rect(ofRow: index)
+        let rowFrame = rect(ofRow: clicked)
         let image = NSImage(size: rowFrame.size)
         if let snapshot = bitmapImageRepForCachingDisplay(in: rowFrame) {
           cacheDisplay(in: rowFrame, to: snapshot)
@@ -493,20 +463,5 @@ extension HistoryListView: NSTableViewDelegate {
       (view.view(atColumn: 0) as? HistoryCell)?.chosen = self.table.selectedRowIndexes.contains(index)
     }
     changed()
-  }
-}
-
-private final class DragSource: NSTableViewDiffableDataSource<Int, String> {
-  weak var owner: HistoryListView?
-  @MainActor @objc func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-    owner?.dragWriters(for: row).first
-  }
-  @MainActor @objc func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
-                                 willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
-    owner?.table.beganDragging()
-  }
-  @MainActor @objc func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
-                                 endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-    owner?.table.endedDragging()
   }
 }

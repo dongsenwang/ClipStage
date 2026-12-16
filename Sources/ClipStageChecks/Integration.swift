@@ -42,26 +42,15 @@ import ClipStageStore
   do {
     let one = [("public.utf8-plain-text", Data("一".utf8))]
     let link = [("public.utf8-plain-text", Data("https://example.org".utf8))]
-    let merged = try PasteboardWriter.batch([link, one])
-    check(merged.count == 1 && PasteboardWriter.write(merged[0], to: board)
+    let merged = try PasteboardWriter.batch([link, one], kind: .text)
+    check(PasteboardWriter.write(merged, to: board)
       && board.string(forType: .string) == "https://example.org\n一"
       && board.types?.contains(PasteboardPoller.marker) == true, "批量文本链接按列表顺序合并并标记")
-    let urls = ["file:///b", "file:///a", "file:///c"]
+    let urls = ["file:///b.png", "file:///a", "file:///c"]
     let fileBatch = try PasteboardWriter.batch([[("1:public.file-url", Data(urls[1].utf8)),
-      ("public.file-url", Data(urls[0].utf8))], [("public.file-url", Data(urls[2].utf8))]])
-    check(fileBatch.count == 1 && PasteboardWriter.write(fileBatch[0], to: board)
-      && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == urls, "批量文件重新编号并保序")
-    let attachmentText = ("public.utf8-plain-text", Data("File description".utf8))
-    let annotatedFile = [("public.file-url", Data(urls[0].utf8)), attachmentText]
-    let annotatedFiles = try PasteboardWriter.batch([annotatedFile,
-      [("public.file-url", Data(urls[1].utf8)), attachmentText]])
-    let annotatedMedia = try PasteboardWriter.batch([annotatedFile, [("public.png", Data([1, 2]))]])
-    check(annotatedFiles.count == 1 && PasteboardWriter.write(annotatedFiles[0], to: board)
-      && board.pasteboardItems?.map({ $0.string(forType: .fileURL) }) == Array(urls.prefix(2))
-      && annotatedMedia.count == 1 && PasteboardWriter.write(annotatedMedia[0], to: board)
-      && board.pasteboardItems?.count == 2
-      && board.pasteboardItems?.last?.string(forType: .fileURL)?.hasSuffix(".png") == true,
-      "附带文本的文件与文件或图片均合并成单次文件批次")
+      ("public.file-url", Data(urls[0].utf8))], [("public.file-url", Data(urls[2].utf8))]], kind: .files)
+    check(PasteboardWriter.write(fileBatch, to: board)
+      && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == urls, "实体图片与文件重新编号并保序")
     let image = [("public.png", Data([1,2]))]
     let rtf = ("public.rtf", Data(#"{\rtf1\ansi hello}"#.utf8))
     let stripped = PasteboardWriter.plainText([[rtf], one + [rtf]]) ?? []
@@ -69,30 +58,24 @@ import ClipStageStore
       && board.types?.contains(.rtf) == false && board.types?.contains(PasteboardPoller.marker) == true,
       "纯文本多选去格式并附来源标记")
     check(PasteboardWriter.plainText([one, image]) == nil, "无文字时不部分覆盖剪贴板")
-    let multi = try PasteboardWriter.batch([image, image])
-    check(multi.count == 1 && PasteboardWriter.write(multi[0], to: board), "多图一次写入")
-    let exported = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } ?? []
-    check(exported.count == 2 && Set(exported).count == 2, "重复图片导出路径独立")
-    check(try exported.allSatisfy { try Data(contentsOf: $0) == image[0].1 }, "临时 PNG 字节完整")
-    func permissions(_ url: URL) throws -> Int? {
-      try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+    let original = board.changeCount
+    for (kinds, expected) in [(["image", "image"], PasteboardWriter.SelectionError.multipleImages),
+                              (["files", "image"], .mixedKinds), (["files", "text"], .mixedKinds)] {
+      do {
+        _ = try PasteboardWriter.selectionKind(kinds)
+        check(false, "拒绝非法批次")
+      } catch let error as PasteboardWriter.SelectionError {
+        check(error == expected && board.changeCount == original, "拒绝非法批次并保留剪贴板")
+      }
     }
-    check(try exported.count == 2 && exported.allSatisfy {
-      try permissions($0) == 0o600 && permissions($0.deletingLastPathComponent()) == 0o700
-    }, "私有目录与导出文件权限")
-    let mixedMedia = try PasteboardWriter.batch([[("public.file-url", Data(urls[0].utf8))], image,
-      [("public.file-url", Data(urls[1].utf8))]])
-    check(mixedMedia.count == 1 && PasteboardWriter.write(mixedMedia[0], to: board), "图片文件一次写入")
-    let ordered = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } ?? []
-    check(ordered.count == 3 && ordered.first == urls[0] && ordered.last == urls[1] &&
-      URL(string: ordered[1])?.pathExtension == "png", "混合文件按选区顺序")
-    check(try PasteboardWriter.batch([image]).first?.first?.0 == "public.png", "单图保留 PNG")
-    let steps = try PasteboardWriter.batch([image, one, image])
-    check(steps.count == 3 && steps[1].first?.1 == one.first?.1 && steps.allSatisfy {
-      PasteboardWriter.write($0, to: board) && board.types?.contains(PasteboardPoller.marker) == true
-    }, "批量混合逐项标记")
-    check(PasteboardWriter.write(PasteboardWriter.combined(steps), to: board)
-      && board.pasteboardItems?.count == 3, "批量复制保留混合项")
+    let html = [("public.html", Data("<p>HTML <b>text</b></p>".utf8))]
+    let textKind = try PasteboardWriter.selectionKind(["rtf", "html", "text"])
+    let plainBatch = try PasteboardWriter.batch([[rtf], html, one], kind: textKind)
+    check(PasteboardWriter.write(plainBatch, to: board)
+      && board.string(forType: .string)?.contains("HTML text") == true
+      && board.string(forType: .string)?.hasSuffix("\n一") == true, "RTF 与 HTML 批量转换为纯文本")
+    check(try PasteboardWriter.batch([image], kind: .image).first?.0 == "public.png", "单图保留内存 PNG")
+
   }
   check(PasteboardWriter.copyRecognitionResult("OCR 译文", to: board)
     && board.string(forType: .string) == "OCR 译文"
@@ -283,31 +266,11 @@ import ClipStageStore
     && board.pasteboardItems?.count == 1
     && Set(board.pasteboardItems?.first?.types ?? []) == [.png, PasteboardPoller.marker],
     "单图丢弃冗余 TIFF，仅提供 PNG 与内部标记")
-  guard let secondImage = image.cropping(to: CGRect(x: 0, y: 0, width: 512, height: 128)) else {
-    throw CocoaError(.fileReadUnknown)
-  }
-  let secondPicture = try ClipPayload.image(secondImage)
   let rawFiles = nativePaths.map { ("public.file-url", Data(URL(fileURLWithPath: $0).absoluteString.utf8)) }
-  let text = [("public.utf8-plain-text", Data("between".utf8))]
-  let withNote = rawFiles.prefix(1) + text
-  let automatic = try PasteboardWriter.batch([picture.assets, Array(withNote), text, secondPicture.assets], automatic: true)
-  func writesImage(_ assets: PasteboardWriter.Assets, expected: Data) -> Bool {
-    PasteboardWriter.write(assets, to: board) && board.data(forType: .png) == expected
-      && Set(board.pasteboardItems?.first?.types ?? []) == [.png, PasteboardPoller.marker]
-  }
-  check(automatic.count == 4
-    && writesImage(automatic[0], expected: imageBytes)
-    && PasteboardWriter.write(automatic[1], to: board) && board.pasteboardItems?.count == 1
-    && board.string(forType: .fileURL) == URL(fileURLWithPath: nativePaths[0]).absoluteString
-    && PasteboardWriter.write(automatic[2], to: board) && board.string(forType: .string) == "between"
-    && writesImage(automatic[3], expected: secondPicture.assets[0].1),
-    "自动粘贴按选区顺序发送内存图片、原生文件和文字")
-  let autoImages = try PasteboardWriter.batch([secondPicture.assets, picture.assets], automatic: true)
-  check(autoImages.count == 2 && writesImage(autoImages[0], expected: secondPicture.assets[0].1)
-    && writesImage(autoImages[1], expected: imageBytes), "自动粘贴多图逐条写入 PNG")
-  let allFiles = try PasteboardWriter.batch([Array(withNote), [rawFiles[1]]], automatic: true)
-  check(allFiles.count == 1 && PasteboardWriter.write(allFiles[0], to: board)
-    && (board.propertyList(forType: legacy) as? [String]) == nativePaths, "自动粘贴纯文件保留原生批次")
+  let withNote = [rawFiles[0], ("public.utf8-plain-text", Data("File note".utf8))]
+  let allFiles = try PasteboardWriter.batch([withNote, [rawFiles[1]]], kind: .files)
+  check(PasteboardWriter.write(allFiles, to: board)
+    && (board.propertyList(forType: legacy) as? [String]) == nativePaths, "附带说明的纯文件批次保留原生 URL")
   let framed = withUnsafeBytes(of: UInt64(imageBytes.count).bigEndian) { Data($0) } + imageBytes
   check(
     picture.fingerprint == Fingerprint.digest(types: ["public.png"], payload: framed), "流式哈希兼容旧库")

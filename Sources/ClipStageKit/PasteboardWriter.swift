@@ -46,7 +46,7 @@ extension PasteboardWriter {
     package typealias Assets = [(String, Data)]
 
     // Preserve representations within each item, renumbering across stored clips.
-    package static func combined(_ clips: [Assets]) -> Assets {
+    private static func combined(_ clips: [Assets]) -> Assets {
         var result: Assets = []
         var next = 0
         for clip in clips {
@@ -71,8 +71,10 @@ extension PasteboardWriter {
                 let items = groups[index] ?? []
                 let plain = items.first { split($0.0).1 == .string }?.1
                 let rich = items.first { split($0.0).1 == .rtf }?.1
+                let html = items.first { split($0.0).1 == .html }?.1
                 guard let value = plain.flatMap({ String(data: $0, encoding: .utf8) })
                     ?? rich.flatMap({ NSAttributedString(rtf: $0, documentAttributes: nil)?.string })
+                    ?? html.flatMap({ NSAttributedString(html: $0, documentAttributes: nil)?.string })
                 else { return nil }
                 lines.append(value)
             }
@@ -96,46 +98,44 @@ extension PasteboardWriter {
         }
     }
 
-    package static func batch(_ clips: [Assets], automatic: Bool = false) throws -> [Assets] {
-        guard clips.count > 1 else { return clips }
-        let all = combined(clips)
-        if all.allSatisfy({ split($0.0).1 == .string }) {
-            let lines = all.compactMap { String(data: $0.1, encoding: .utf8) }
-            if lines.count == all.count {
-                return [[(NSPasteboard.PasteboardType.string.rawValue, Data(lines.joined(separator: "\n").utf8))]]
-            }
-        }
-        let files = clips.map(fileURLs)
-        if files.allSatisfy({ !$0.isEmpty }) { return [combined(files)] }
+    package enum SelectionKind: Equatable {
+        case files, text, image
 
-        let images = clips.map { clip in
-            clip.filter { split($0.0).1 == .png }.sorted { split($0.0).0 < split($1.0).0 }
-        }
-        if automatic {
-            // A destination that accepts pixels may be unable to open a private PNG path.
-            return clips.indices.map { index in
-                if !files[index].isEmpty { return files[index] }
-                guard !images[index].isEmpty else { return clips[index] }
-                return clips[index].filter {
-                    let type = split($0.0).1
-                    return type == .png || type == .tiff
-                }
+        package init?(_ kind: String) {
+            switch kind {
+            case "files": self = .files
+            case "text", "rtf", "html": self = .text
+            case "image": self = .image
+            default: return nil
             }
         }
+    }
 
-        let media: [Assets?] = clips.indices.map { index in
-            if !files[index].isEmpty { return files[index] }
-            return images[index].isEmpty ? nil : images[index]
-        }
-        if media.allSatisfy({ $0 != nil }) {
-            let urls = try media.compactMap { $0 }.flatMap { clip in
-                try clip.map { key, bytes in
-                    if split(key).1 == .fileURL { return bytes }
-                    return Data(try PNGExport.materialize(bytes).absoluteString.utf8)
-                }
+    package enum SelectionError: Error {
+        case mixedKinds, multipleImages
+    }
+
+    package static func selectionKind(_ kinds: [String]) throws -> SelectionKind {
+        guard let first = kinds.first.flatMap(SelectionKind.init),
+              kinds.allSatisfy({ SelectionKind($0) == first }) else { throw SelectionError.mixedKinds }
+        if first == .image, kinds.count > 1 { throw SelectionError.multipleImages }
+        return first
+    }
+
+    package static func batch(_ clips: [Assets], kind: SelectionKind, plain: Bool = false) throws -> Assets {
+        switch kind {
+        case .files where !plain:
+            let files = clips.map(fileURLs)
+            if !files.isEmpty, files.allSatisfy({ !$0.isEmpty }) { return combined(files) }
+        case .text:
+            if !plain, clips.count == 1, let clip = clips.first, !clip.isEmpty { return clip }
+            if let text = plainText(clips) { return text }
+        case .image where !plain:
+            if clips.count == 1, let png = clips.first?.first(where: { split($0.0).1 == .png }) {
+                return [(NSPasteboard.PasteboardType.png.rawValue, png.1)]
             }
-            return [urls.enumerated().map { ("\($0.offset):public.file-url", $0.element) }]
+        default: break
         }
-        return clips
+        throw CocoaError(.fileReadUnknown)
     }
 }

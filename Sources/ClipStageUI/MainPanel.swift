@@ -143,7 +143,7 @@ import ClipStageStore
     filters.target = self
     filters.action = #selector(filter)
     hoverDetail.track(list.table)
-    list.assets = { [weak self] id in (try? self?.store.assets(for: id)) ?? [] }
+    list.table.writersForSelection = { [weak self] in self?.dragSelection() ?? [] }
     list.table.target = self
     list.table.action = #selector(clickHistory(_:))
     list.table.doubleAction = #selector(doubleClickHistory(_:))
@@ -183,12 +183,31 @@ import ClipStageStore
       try writeSelection(rows)
       close()
       toast.show(L("已复制"), near: self)
-    } catch { report(error) }
+    } catch { reportSelectionError(error) }
   }
   private func writeSelection(_ rows: [ClipRow]) throws {
-    let steps = try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) })
-    let assets = steps.count > 1 ? PasteboardWriter.combined(steps) : steps[0]
+    let kind = try PasteboardWriter.selectionKind(rows.map(\.kind))
+    let assets = try selectionAssets(rows, kind: kind)
+    try writeToClipboard(assets)
+  }
+
+  private func selectionAssets(_ rows: [ClipRow], kind: PasteboardWriter.SelectionKind,
+                               plain: Bool = false) throws -> PasteboardWriter.Assets {
+    try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) }, kind: kind, plain: plain)
+  }
+
+  private func writeToClipboard(_ assets: PasteboardWriter.Assets) throws {
     guard PasteboardWriter.write(assets, to: poller.board) else { throw CocoaError(.fileWriteUnknown) }
+  }
+
+  private func reportSelectionError(_ error: Error) {
+    switch error {
+    case PasteboardWriter.SelectionError.mixedKinds:
+      toast.show(L("请选择同一类型的条目"), near: self)
+    case PasteboardWriter.SelectionError.multipleImages:
+      toast.show(L("暂存图片一次只能操作一张"), near: self)
+    default: report(error)
+    }
   }
 
   private func syncExplicitSelection() {
@@ -196,7 +215,35 @@ import ClipStageStore
           NSApp.modalWindow == nil, !busy, !list.table.exporting else { return }
     let selected = selectedHistory
     guard !selected.isEmpty else { return }
-    do { try writeSelection(selected) } catch { report(error) }
+    do { try writeSelection(selected) }
+    catch is PasteboardWriter.SelectionError {}
+    catch { report(error) }
+  }
+
+  private func dragSelection() -> [NSPasteboardWriting] {
+    let rows = selectedHistory
+    guard !rows.isEmpty else { return [] }
+    do {
+      let kind = try PasteboardWriter.selectionKind(rows.map(\.kind))
+      let assets = try selectionAssets(rows, kind: kind, plain: kind == .text)
+      let writers: [NSPasteboardWriting]
+      switch kind {
+      case .files:
+        writers = PasteboardWriter.nativeFileURLs(assets)
+      case .image:
+        guard let png = assets.first?.1 else { throw CocoaError(.fileReadUnknown) }
+        writers = [try PNGExport.materialize(png) as NSURL]
+      case .text:
+        guard let bytes = assets.first?.1, let value = String(data: bytes, encoding: .utf8)
+        else { throw CocoaError(.fileReadUnknown) }
+        writers = [value as NSString]
+      }
+      try writeToClipboard(assets)
+      return writers
+    } catch {
+      reportSelectionError(error)
+      return []
+    }
   }
 
   package func showFromSettings() {
@@ -541,11 +588,13 @@ import ClipStageStore
     makeFirstResponder(list.table)
     list.table.selectAll(nil)
     list.table.setSelectionAnchor(list.table.selectedRowIndexes.first)
+    syncExplicitSelection()
   }
   @objc func invertSelection() {
     let indexes = IndexSet(integersIn: list.rows.indices).subtracting(list.table.selectedRowIndexes)
     list.table.selectRowIndexes(indexes, byExtendingSelection: false)
     list.table.setSelectionAnchor(indexes.first)
+    syncExplicitSelection()
   }
   @objc func demote() {
     let selected = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
@@ -604,48 +653,21 @@ import ClipStageStore
     let rows = selectedHistory
     guard !rows.isEmpty else { return }
     do {
-      let clips = try rows.map { try store.assets(for: $0.id) }
-      guard clips.allSatisfy({ !$0.isEmpty }) else { throw CocoaError(.fileReadUnknown) }
+      let kind = try PasteboardWriter.selectionKind(rows.map(\.kind))
+      if plain, kind != .text { NSSound.beep(); return }
+      try writeToClipboard(selectionAssets(rows, kind: kind, plain: plain))
       let board = poller.board
       let target = targetApp
-      #if STORE_BUILD
-        let automatic = false
-      #else
-        let automatic = board.name == .general && Perm.accessibility.isGranted
-          && target != nil && target != .current && target?.isTerminated == false
+      #if !STORE_BUILD
+        let generation = board.changeCount
       #endif
-      var steps: [PasteboardWriter.Assets]
-      if plain {
-        guard let text = PasteboardWriter.plainText(clips) else { NSSound.beep(); return }
-        steps = [text]
-      } else {
-        steps = try PasteboardWriter.batch(clips, automatic: automatic)
-      }
-      if !automatic && steps.count > 1 { steps = [PasteboardWriter.combined(steps)] }
-      guard PasteboardWriter.write(steps[0], to: board) else { throw CocoaError(.fileWriteUnknown) }
-      var generation = board.changeCount
       close()
       guard board.name == .general else { return }
       #if STORE_BUILD
         target?.activate()
       #else
         Task {
-          if automatic, let target {
-            for index in steps.indices {
-              if index > 0 {
-                // Allow the destination time to consume the previous paste before replacing it.
-                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-                guard !Task.isCancelled, board.changeCount == generation, !target.isTerminated,
-                  !NSApp.isActive, Paster.captureTarget()?.processIdentifier == target.processIdentifier,
-                  Perm.accessibility.isGranted else { return }
-                guard PasteboardWriter.write(steps[index], to: board) else { return }
-                generation = board.changeCount
-              }
-              guard await Paster.paste(into: target, generation: generation, board: board, activate: index == 0)
-              else { break }
-              if index == steps.count - 1 { return }
-            }
-          }
+          if await Paster.paste(into: target, generation: generation, board: board) { return }
           if board.changeCount == generation {
             let alert = NSAlert()
             alert.messageText = L("已复制，请按 ⌘V")
@@ -665,7 +687,7 @@ import ClipStageStore
           }
         }
       #endif
-    } catch { report(error) }
+    } catch { reportSelectionError(error) }
   }
 }
 
