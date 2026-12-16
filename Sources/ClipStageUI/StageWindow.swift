@@ -109,7 +109,34 @@ private final class Handle: NSView {
     first.lock()
     guard !first.isMovable else { throw CocoaError(.fileReadUnknown) }
     first.lock()
-    print("PASS pair tile, swap, overlay, opacity, lock")
+    let priorLanguage = defaults.object(forKey: Language.key)
+    let priorAppearances = [first.appearance, second.appearance]
+    defer {
+      defaults.set(priorLanguage, forKey: Language.key)
+      Language.load(defaults)
+      first.appearance = priorAppearances[0]
+      second.appearance = priorAppearances[1]
+    }
+    for (language, appearance) in [("en", NSAppearance.Name.darkAqua), ("zh-Hans", .aqua), ("en", .darkAqua)] {
+      defaults.set(language, forKey: Language.key)
+      Language.load(defaults)
+      for stage in [first, second] {
+        stage.appearance = NSAppearance(named: appearance)
+        stage.contentView?.layoutSubtreeIfNeeded()
+        let scroll = stage.scroll
+        if scroll.allowsMagnification {
+          let priorScale = scroll.magnification
+          for bound in [scroll.minMagnification, scroll.maxMagnification] {
+            scroll.magnification = bound
+            guard abs(scroll.magnification - bound) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+          }
+          scroll.magnification = priorScale
+        }
+      }
+      guard first.partner === second, first.frame == second.frame, first.alphaValue == 0.5
+      else { throw CocoaError(.fileReadUnknown) }
+    }
+    print("PASS pair tile, swap, overlay, opacity, lock and appearance/language stress")
   }
   package func closeAll() { for stage in windows { stage.close() } }
   func requestPartner(_ front: StageWindow) {

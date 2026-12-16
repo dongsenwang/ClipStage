@@ -457,6 +457,7 @@ import ScreenCaptureKit
         print("PASS settings return to history")
         if CommandLine.arguments.contains("--render") {
             try capture.verifyOverlay(render)
+            try panel.verifyHistoryStress()
             try panel.exerciseDesign(render)
             try panel.verifyHistoryRangeAndMarquee()
             guard let external = NSWorkspace.shared.runningApplications.first(where: {

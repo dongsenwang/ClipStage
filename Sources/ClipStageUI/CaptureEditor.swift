@@ -377,7 +377,8 @@ import Vision
                                                target: .init(identifier: target))
               result = try await session.translate(source).targetText
             } catch {
-              if error is CancellationError || TranslationError.alreadyCancelled ~= error { return }
+              if !isVisible || Task.isCancelled || error is CancellationError
+                || TranslationError.alreadyCancelled ~= error { return }
               presentTranslationGuide(CaptureTranslation.failure(error), source: source)
               return
             }

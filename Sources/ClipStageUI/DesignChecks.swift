@@ -249,6 +249,90 @@ extension MainPanel {
     print("PASS clipboard matrix: 2 trigger modes × 3 entry routes × 5 selections and invalid action guards, plus arrow sync")
   }
 
+  package func verifyHistoryStress() throws {
+    let board = poller.board
+    guard board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
+    if isVisible { close() }
+    defer { close() }
+    toggle()
+    search.stringValue = "missing-chaos-fixture"
+    filter()
+    focusHistoryList()
+    let change = board.changeCount
+    func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+      guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: windowNumber, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
+      else { throw CocoaError(.fileReadUnknown) }
+      sendEvent(event)
+    }
+    let shortcuts: [(UInt16, NSEvent.ModifierFlags)] = [
+      (125, []), (126, []), (125, .shift), (36, []), (49, []), (0, .command),
+      (18, .command), (35, .command), (51, .command), (6, .command), (31, .command), (36, .option),
+    ]
+    for (code, flags) in shortcuts {
+      try press(code, flags)
+      guard current == nil, !quickLookActive, board.changeCount == change, isVisible
+      else { print("FAIL empty history shortcut", code); throw CocoaError(.fileReadUnknown) }
+    }
+    invertSelection()
+    for _ in 0..<10 {
+      toggleMini()
+      guard let mini, mini.files.document == nil else { throw CocoaError(.fileReadUnknown) }
+      mini.previous.run()
+      mini.next.run()
+      mini.pasteButton.run()
+      toggleMini()
+      guard current == nil, board.changeCount == change else { throw CocoaError(.fileReadUnknown) }
+    }
+    for _ in 0..<4 {
+      search.stringValue = "stale-debounce"
+      controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+      close()
+      toggle()
+    }
+    search.stringValue = "missing-chaos-fixture"
+    controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+    filters.selectedSegment = 1
+    filter()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+    guard list.rows.isEmpty, filters.selectedSegment == 1 else { throw CocoaError(.fileReadUnknown) }
+
+    let prompt = "clipstage-chaos-text-" + String(repeating: "🙂\u{200B}A", count: 6_000)
+    let long = try ClipPayload(kind: "text", text: prompt,
+      assets: [("public.utf8-plain-text", Data(prompt.utf8))]).save(store, source: nil)
+    reload()
+    filters.selectedSegment = 0
+    search.stringValue = "clipstage-chaos-text-"
+    filter()
+    guard current?.id == long.id else { throw CocoaError(.fileReadUnknown) }
+    for _ in 0..<3 {
+      demote()
+      guard current == nil else { throw CocoaError(.fileReadUnknown) }
+      focusHistoryList()
+      try press(6, .command)
+      guard current?.id == long.id else { throw CocoaError(.fileReadUnknown) }
+    }
+    try clickTestRow(0)
+    guard board.string(forType: .string) == prompt else { throw CocoaError(.fileReadUnknown) }
+
+    let table = list.table
+    let row = table.rect(ofRow: 0)
+    let point = table.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+    guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+      timestamp: 0, windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+      let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: windowNumber, context: nil, characters: "\u{1b}",
+      charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+    else { throw CocoaError(.fileReadUnknown) }
+    let beforeDrag = board.changeCount
+    NSApp.postEvent(escape, atStart: true)
+    table.mouseDown(with: down)
+    guard !table.exporting, isVisible, board.changeCount == beforeDrag
+    else { throw CocoaError(.fileReadUnknown) }
+    print("PASS empty history shortcuts, ten mini cycles, stale search, batch undo, Unicode, drag Esc")
+  }
+
   package func verifyHistoryRangeAndMarquee() throws {
     let board = poller.board
     guard board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
@@ -1035,6 +1119,25 @@ extension MainPanel {
     detached.removeFromSuperview()
     guard detached.document == nil, detached.window == nil else { throw CocoaError(.fileReadUnknown) }
     detached.clear()
+
+    let malformed = ["zero.txt", "damaged.pdf", "damaged.png", "gone.txt"].map { folder.appendingPathComponent($0) }
+    try Data().write(to: malformed[0])
+    try Data("%PDF-broken".utf8).write(to: malformed[1])
+    try Data([0x89, 0x50, 0x4e, 0x47]).write(to: malformed[2])
+    let badAssets = malformed.enumerated().map {
+      ("\($0.offset):public.file-url", Data($0.element.absoluteString.utf8))
+    }
+    let stressFiles = FilePreview(frame: workspace.files.frame)
+    workspace.addSubview(stressFiles)
+    stressFiles.display(fileRow, assets: badAssets)
+    for index in malformed.indices {
+      if index > 0 { stressFiles.step(1) }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+      guard stressFiles.current == malformed[index] else { throw CocoaError(.fileReadUnknown) }
+    }
+    guard stressFiles.document == nil else { throw CocoaError(.fileReadUnknown) }
+    stressFiles.removeFromSuperview()
+    print("PASS zero-byte file, damaged PDF and PNG, missing path and stale preview cleanup")
 
     workspace.files.step(1)
     try awaitPreview(workspace.files, QLPreviewView.self)

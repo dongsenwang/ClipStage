@@ -258,7 +258,17 @@ final class HistoryTable: NSTableView {
     guard let window else { return }
     if !isRowSelected(clicked) { selectRowIndexes([clicked], byExtendingSelection: false) }
     setSelectionAnchor(clicked)
-    while let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+    while window.isVisible {
+      guard let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged, .keyDown],
+        until: Date().addingTimeInterval(0.04), inMode: .eventTracking, dequeue: true) else {
+        if NSEvent.pressedMouseButtons & 1 == 0 { return }
+        continue
+      }
+      if event.type == .keyDown {
+        if event.keyCode == 53 { return }
+        continue
+      }
+      guard self.window === window, (0..<numberOfRows).contains(clicked) else { return }
       let dx = event.locationInWindow.x - down.locationInWindow.x
       let dy = event.locationInWindow.y - down.locationInWindow.y
       if event.type == .leftMouseUp {
@@ -341,6 +351,7 @@ final class HistoryTable: NSTableView {
       marquee = view
     }
     let rows = rows(in: rect)
+    guard rows.location != NSNotFound else { return }
     let hits = IndexSet((rows.location..<NSMaxRange(rows)).filter { self.rect(ofRow: $0).intersects(rect) })
     if hits != selectedRowIndexes { selectRowIndexes(hits, byExtendingSelection: false) }
   }

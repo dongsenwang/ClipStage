@@ -287,6 +287,15 @@ import ClipStageStore
   try await waitForCopy(beforePNG)
   check(results.last?.fingerprint == picture.fingerprint, "PNG 采集指纹稳定")
   guard let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation else { throw CocoaError(.fileReadUnknown) }
+  let malformedPNGCount = results.count
+  publish([itemWithPNG(Data([0x89, 0x50, 0x4e, 0x47]))])
+  try await Task.sleep(for: .milliseconds(100))
+  check(results.count == malformedPNGCount, "损坏 PNG 不进入剪贴板历史")
+  let invalidURLs = ["https://example.org/a", "file://remote.invalid/a", "invalid path"]
+  for raw in invalidURLs {
+    let invalid = [("public.file-url", Data(raw.utf8))]
+    check(PasteboardWriter.nativeFileURLs(invalid).isEmpty, "非法文件 URL 不生成拖拽对象")
+  }
   let dual = itemWithPNG(imageBytes)
   dual.setData(tiff, forType: .tiff)
   let beforeDual = results.count

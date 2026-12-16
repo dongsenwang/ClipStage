@@ -666,9 +666,10 @@ import ClipStageStore
       #if STORE_BUILD
         target?.activate()
       #else
-        Task {
+        Task { [weak self] in
+          guard let self, !isVisible, board.changeCount == generation else { return }
           if await Paster.paste(into: target, generation: generation, board: board) { return }
-          if board.changeCount == generation {
+          if !isVisible, board.changeCount == generation {
             let alert = NSAlert()
             alert.messageText = L("已复制，请按 ⌘V")
             alert.addButton(withTitle: L("好"))
