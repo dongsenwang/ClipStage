@@ -14,6 +14,15 @@ import AppKit
     @discardableResult package static func write(_ assets: [(String, Data)], to board: NSPasteboard = .general)
         -> Bool
     {
+        let files = fileURLs(assets)
+        if files.count == assets.count, !files.isEmpty {
+            let urls = files.compactMap { String(data: $0.1, encoding: .utf8).flatMap(URL.init(string:)) }
+            guard urls.count == files.count else { return false }
+            let metadata = NSPasteboardItem()
+            guard metadata.setString("", forType: PasteboardPoller.marker) else { return false }
+            board.clearContents()
+            return board.writeObjects(urls.map { $0 as NSURL } + [metadata as NSPasteboardWriting])
+        }
         var groups = [Int: NSPasteboardItem]()
         for (key, data) in assets {
             let (index, type) = split(key)
@@ -24,6 +33,15 @@ import AppKit
         }
         let objects = groups.keys.sorted().compactMap { groups[$0] }
         guard let first = objects.first, first.setString("", forType: PasteboardPoller.marker) else { return false }
+        if objects.count == 1, let png = first.data(forType: .png),
+           let image = NSBitmapImageRep(data: png) {
+            if first.data(forType: .tiff) == nil, let tiff = image.tiffRepresentation {
+                first.setData(tiff, forType: .tiff)
+            }
+            if first.string(forType: .fileURL) == nil, let url = try? PNGExport.materialize(png) {
+                first.setString(url.absoluteString, forType: .fileURL)
+            }
+        }
         board.clearContents()
         return board.writeObjects(objects)
     }

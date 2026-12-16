@@ -2,6 +2,7 @@ import AppKit
 import ClipStageKit
 
 @MainActor final class PermissionDragTile: NSView, NSDraggingSource {
+  var didDrop: () -> Void = {}
   let canDrag = Bundle.main.bundleURL.pathExtension.lowercased() == "app"
   private let appIcon: NSImage = {
     if let url = Bundle.main.url(forResource: "ClipStage", withExtension: "icns"),
@@ -14,12 +15,13 @@ import ClipStageKit
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
-    layer?.cornerRadius = 14
+    layer?.cornerRadius = 10
+    layer?.borderWidth = 1
     let icon = NSImageView(image: appIcon)
     icon.imageScaling = .scaleProportionallyUpOrDown
-    icon.frame = NSRect(x: 14, y: 8, width: 48, height: 48)
+    icon.frame = NSRect(x: 12, y: 8, width: 28, height: 28)
     let name = caption("ClipStage", 16, .semibold)
-    name.frame = NSRect(x: 76, y: 21, width: 118, height: 24)
+    name.frame = NSRect(x: 50, y: 10, width: 118, height: 24)
     addSubview(icon)
     addSubview(name)
     setAccessibilityElement(true)
@@ -32,7 +34,8 @@ import ClipStageKit
   required init?(coder: NSCoder) { nil }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
+    layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+    layer?.borderColor = NSColor.separatorColor.cgColor
   }
   override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
   override var mouseDownCanMoveWindow: Bool { false }
@@ -45,8 +48,14 @@ import ClipStageKit
   override func mouseDragged(with event: NSEvent) {
     guard canDrag else { return }
     let item = NSDraggingItem(pasteboardWriter: payload())
-    item.setDraggingFrame(NSRect(x: 14, y: 8, width: 48, height: 48), contents: appIcon)
+    item.setDraggingFrame(NSRect(x: 12, y: 8, width: 28, height: 28), contents: appIcon)
     beginDraggingSession(with: [item], event: event, source: self)
+  }
+  func finishDrop(_ operation: NSDragOperation) {
+    if !operation.isEmpty { didDrop() }
+  }
+  func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+    finishDrop(operation)
   }
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
     context == .outsideApplication ? .copy : []
@@ -62,7 +71,9 @@ import ClipStageKit
   let arrow = NSImageView()
   let message = caption("", 13, .medium)
   let settingsButton = Button("打开系统设置") {}
-  let tile = PermissionDragTile(frame: NSRect(x: 100, y: 54, width: 200, height: 64))
+  let tile = PermissionDragTile(frame: NSRect(x: 56, y: 14, width: 396, height: 44))
+  private var trackSettings = false
+  private var sawSettings = false
   package override var canBecomeKey: Bool { false }
   package override var canBecomeMain: Bool { false }
 
@@ -71,11 +82,12 @@ import ClipStageKit
     guard NSWorkspace.shared.open(permission.settingsURL), !permission.isGranted else { return }
     let card = PermissionCard(permission) { permission.isGranted }
     active = card
+    card.trackSettings = true
     card.present()
   }
   init(_ permission: Perm, granted: @escaping () -> Bool) {
     self.granted = granted
-    super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 202),
+    super.init(contentRect: NSRect(x: 0, y: 0, width: 468, height: Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? 114 : 148),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     isReleasedWhenClosed = false
     level = .floating
@@ -86,25 +98,30 @@ import ClipStageKit
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
-    let root = surface(20)
+    let root = surface(18)
     contentView = root
+    tile.didDrop = { [weak self] in self?.close() }
+    let extra: CGFloat = tile.canDrag ? 0 : 34
+    tile.frame.origin.y += extra
     arrow.image = NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: nil)
     arrow.setAccessibilityElement(false)
-    arrow.symbolConfiguration = .init(pointSize: 26, weight: .medium)
+    arrow.symbolConfiguration = .init(pointSize: 18, weight: .medium)
     arrow.contentTintColor = .systemBlue
-    arrow.frame = NSRect(x: 180, y: 160, width: 40, height: 34)
+    arrow.frame = NSRect(x: 56, y: 72 + extra, width: 22, height: 22)
     let prompt = permission == .screenRecording
       ? "将 ClipStage 拖到上方列表以允许录屏" : "将 ClipStage 拖到上方列表以允许辅助功能"
     message.stringValue = L(tile.canDrag ? prompt : "当前未运行应用包，无法拖拽，请打开系统设置")
     settingsButton.run = { NSWorkspace.shared.open(permission.settingsURL) }
-    settingsButton.frame = NSRect(x: 90, y: 10, width: 220, height: 32)
+    settingsButton.frame = NSRect(x: 56, y: 12, width: 396, height: 28)
     settingsButton.setAccessibilityElement(true)
     settingsButton.setAccessibilityIdentifier("permission.openSettings")
     settingsButton.setAccessibilityHelp(L(permission == .screenRecording ? "屏幕录制" : "辅助功能"))
-    message.alignment = .center
-    message.frame = NSRect(x: 6, y: 128, width: 388, height: 24)
+    settingsButton.isHidden = tile.canDrag
+    settingsButton.setAccessibilityElement(!tile.canDrag)
+    message.alignment = .left
+    message.frame = NSRect(x: 84, y: 71 + extra, width: 368, height: 24)
     let dismiss = tool("xmark.circle.fill", "关闭") { [weak self] in self?.close() }
-    dismiss.frame = NSRect(x: 12, y: 160, width: 28, height: 28)
+    dismiss.frame = NSRect(x: 14, y: 22 + extra, width: 28, height: 28)
     for view in [arrow, message, tile, dismiss, settingsButton] as [NSView] { root.addSubview(view) }
   }
   func present(dock: Bool = true) {
@@ -129,7 +146,19 @@ import ClipStageKit
   }
   private func check() {
     if granted() { close(); return }
+    if trackSettings {
+      let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+      if front { sawSettings = true }
+      if sawSettings && (!front || !Self.settingsWindowIsVisible()) { close(); return }
+    }
     dockIfPossible()
+  }
+  private static func settingsWindowIsVisible() -> Bool {
+    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first,
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return false }
+    return windows.contains { $0[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier &&
+      $0[kCGWindowLayer as String] as? Int == 0 }
   }
   private func dockIfPossible() {
     guard dockAttempts > 0 else { return }

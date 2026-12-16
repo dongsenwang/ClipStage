@@ -188,6 +188,44 @@ private final class HistoryCell: NSTableCellView {
   }
 }
 final class HistoryTable: NSTableView {
+  func exportWriters() -> [(Int, NSPasteboardWriting)] {
+    selectedRowIndexes.compactMap { index in
+      guard let writer = dataSource?.tableView?(self, pasteboardWriterForRow: index) else { return nil }
+      return (index, writer)
+    }
+  }
+
+  private func trackSelectedDrag(_ down: NSEvent, clicked: Int) {
+    guard let window else { return }
+    while let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+      if event.type == .leftMouseUp {
+        selectRowIndexes([clicked], byExtendingSelection: false)
+        return
+      }
+      let dx = event.locationInWindow.x - down.locationInWindow.x
+      let dy = event.locationInWindow.y - down.locationInWindow.y
+      guard hypot(dx, dy) >= 4 else { continue }
+      let items = exportWriters().map { index, writer in
+        let item = NSDraggingItem(pasteboardWriter: writer)
+        let rowFrame = rect(ofRow: index)
+        let snapshot = bitmapImageRepForCachingDisplay(in: rowFrame)
+        if let snapshot { cacheDisplay(in: rowFrame, to: snapshot) }
+        item.setDraggingFrame(rowFrame, contents: snapshot)
+        return item
+      }
+      guard !items.isEmpty else { return }
+      beganDragging()
+      beginDraggingSession(with: items, event: event, source: self)
+      return
+    }
+  }
+
+  override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    context == .outsideApplication ? .copy : []
+  }
+  override func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+    endedDragging()
+  }
   private var rangeEnds: (anchor: Int, cursor: Int)?
   func resetRange() { rangeEnds = nil }
   func extendSelection(by delta: Int) {
@@ -213,6 +251,12 @@ final class HistoryTable: NSTableView {
       guard index >= 0 else { return }
       if isRowSelected(index) { deselectRow(index) }
       else { selectRowIndexes([index], byExtendingSelection: true) }
+      return
+    }
+    let clicked = row(at: convert(event.locationInWindow, from: nil))
+    if event.type == .leftMouseDown, clicked >= 0, isRowSelected(clicked), numberOfSelectedRows > 1,
+       event.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty {
+      trackSelectedDrag(event, clicked: clicked)
       return
     }
     plainMouseClick = numberOfSelectedRows <= 1 &&
@@ -245,22 +289,22 @@ private final class DragSource: NSTableViewDiffableDataSource<Int, String> {
   @MainActor @objc func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     guard let owner, let id = itemIdentifier(forRow: row),
           let clip = owner.rows.first(where: { $0.id == id }) else { return nil }
-    let item = NSPasteboardItem()
     let data = owner.assets(id)
     switch clip.kind {
     case "image":
       guard let png = data.first(where: { $0.0.hasSuffix("public.png") }),
-            let url = try? PNGExport.materialize(png.1),
-            item.setData(png.1, forType: .png),
-            item.setString(url.absoluteString, forType: .fileURL) else { return nil }
+            let url = try? PNGExport.materialize(png.1) else { return nil }
+      return url as NSURL
     case "files":
       guard let file = PasteboardWriter.fileURLs(data).first,
-            item.setData(file.1, forType: .fileURL) else { return nil }
+            let raw = String(data: file.1, encoding: .utf8),
+            let url = URL(string: raw) else { return nil }
+      return url as NSURL
     default:
       guard let text = PasteboardWriter.plainText([data])?.first?.1 ?? clip.text.map({ Data($0.utf8) }),
-            item.setData(text, forType: .string) else { return nil }
+            let value = String(data: text, encoding: .utf8) else { return nil }
+      return value as NSString
     }
-    return item
   }
   @MainActor @objc func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                                  willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {

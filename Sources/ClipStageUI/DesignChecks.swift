@@ -153,11 +153,11 @@ extension MainPanel {
     defaults.removeObject(forKey: "translationTarget")
     print("PASS OCR and translation setting routes")
     let generalBeforeDrag = NSPasteboard.general.changeCount
-    func dragItem(_ index: Int) -> NSPasteboardItem? {
-      list.table.dataSource?.tableView?(list.table, pasteboardWriterForRow: index) as? NSPasteboardItem
+    func dragItem(_ index: Int) -> NSPasteboardWriting? {
+      list.table.dataSource?.tableView?(list.table, pasteboardWriterForRow: index)
     }
     guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" }),
-          Set(dragItem(pictureIndex)?.types ?? []) == [.png, .fileURL], NSPasteboard.general.changeCount == generalBeforeDrag
+          (dragItem(pictureIndex) as? NSURL)?.pathExtension == "png", NSPasteboard.general.changeCount == generalBeforeDrag
     else { print("FAIL image drag"); throw CocoaError(.fileReadUnknown) }
     let area = CGRect(x: -1200, y: 40, width: 1100, height: 800)
     let outside = CGRect(x: 3000, y: -300, width: 1800, height: 500)
@@ -438,14 +438,14 @@ extension MainPanel {
     let generationBefore = NSPasteboard.general.changeCount
     guard let colorIndex = list.rows.firstIndex(where: { $0.text == "#12ABEF" }),
           let fileIndex = list.rows.firstIndex(where: { $0.kind == "files" }),
-          dragItem(fileIndex)?.types == [.fileURL], dragItem(colorIndex)?.types == [.string],
-          dragItem(colorIndex)?.string(forType: .string) == "#12ABEF",
+          (dragItem(fileIndex) as? NSURL)?.isFileURL == true,
+          (dragItem(colorIndex) as? NSString) == "#12ABEF",
           NSPasteboard.general.changeCount == generationBefore else { print("FAIL drag"); throw CocoaError(.fileReadUnknown) }
     guard let imageIndex = list.rows.firstIndex(where: { $0.kind == "image" }) else { throw CocoaError(.fileReadUnknown) }
     let pair = IndexSet([fileIndex, colorIndex, imageIndex])
     list.table.selectRowIndexes(pair, byExtendingSelection: false)
-    guard pair.compactMap({ dragItem($0) }).count == 3, list.table.selectedRowIndexes == pair,
-          Set(dragItem(imageIndex)?.types ?? []) == [.png, .fileURL],
+    guard list.table.exportWriters().count == 3, list.table.selectedRowIndexes == pair,
+          (dragItem(imageIndex) as? NSURL)?.pathExtension == "png",
           NSPasteboard.general.changeCount == generationBefore,
           let link = list.rows.firstIndex(where: { $0.isLink }) else { throw CocoaError(.fileReadUnknown) }
     list.select(link)
@@ -984,18 +984,24 @@ extension CaptureEditor {
                  CGRect(x: -1200, y: 100, width: 800, height: 400),
                  CGRect(x: 0, y: 0, width: 1, height: 500000)]
   guard PermissionCard.dockFrame(windows: windows, mainHeight: 900, areas: [above, left, primary],
-          size: card.frame.size)?.origin == CGPoint(x: -1000, y: 190),
+          size: card.frame.size)?.origin == CGPoint(x: -1034, y: 392 - card.frame.height),
         PermissionCard.dockFrame(windows: [CGRect(x: 300, y: -800, width: 600, height: 400)],
-          mainHeight: 900, areas: [left, primary, above], size: card.frame.size)?.origin == CGPoint(x: 400, y: 1090),
+          mainHeight: 900, areas: [left, primary, above], size: card.frame.size)?.origin == CGPoint(x: 366, y: 1292 - card.frame.height),
         !card.arrow.isAccessibilityElement(), card.tile.accessibilityIdentifier() == "permission.dragTile",
         card.tile.accessibilityLabel() != nil, card.tile.accessibilityHelp() != nil,
         card.settingsButton.accessibilityLabel() == L("打开系统设置"),
-        card.settingsButton.isEnabled, card.settingsButton.isAccessibilityElement(),
+        card.frame.width == 468, card.frame.height == (card.tile.canDrag ? 114 : 148),
+        card.settingsButton.isEnabled, card.settingsButton.isAccessibilityElement() == !card.tile.canDrag,
         card.tile.canDrag == (Bundle.main.bundleURL.pathExtension.lowercased() == "app"),
         card.tile.canDrag || card.message.stringValue == L("当前未运行应用包，无法拖拽，请打开系统设置")
   else { print("FAIL permission docking or accessibility"); throw CocoaError(.fileReadUnknown) }
   print("PASS permission card negative coordinates, fallback and accessibility")
   try render(card, "permission-card")
+  card.tile.finishDrop([])
+  guard card.isVisible else { throw CocoaError(.fileReadUnknown) }
+  card.tile.finishDrop(.copy)
+  guard !card.isVisible, !card.checking else { throw CocoaError(.fileReadUnknown) }
+  card.present(dock: false)
   granted = true
   RunLoop.current.run(until: Date().addingTimeInterval(1.5))
   guard !card.isVisible, !card.checking else { throw CocoaError(.fileReadUnknown) }

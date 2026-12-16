@@ -314,7 +314,6 @@ import ClipStageStore
   func permission(_ title: String, _ p: Perm) -> NSView {
     let granted = p.isGranted
     let b = Button(granted ? "已授权" : "去授权") {
-      if !p.isGranted { p.promptIfPossible() }
       PermissionCard.open(p)
     }
     if granted { badge(b) } else { b.primaryStyle() }

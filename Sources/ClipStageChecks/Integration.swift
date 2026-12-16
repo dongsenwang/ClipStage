@@ -254,6 +254,16 @@ import ClipStageStore
   else { return check(false, "图像构造失败") }
   let picture = try ClipPayload.image(image)
   let imageBytes = picture.assets[0].1
+  let legacy = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+  check(PasteboardWriter.write([("public.file-url", Data("file:///sample.pdf".utf8))], to: board)
+    && (board.propertyList(forType: legacy) as? [String]) == ["/sample.pdf"]
+    && board.types?.contains(PasteboardPoller.marker) == true,
+    "原生文件 URL 包含传统路径列表与内部标记")
+  check(PasteboardWriter.write(picture.assets, to: board)
+    && board.data(forType: .png) == imageBytes && board.data(forType: .tiff) != nil
+    && board.string(forType: .fileURL)?.hasSuffix(".png") == true
+    && board.types?.contains(PasteboardPoller.marker) == true,
+    "单图同时提供 PNG、TIFF 与文件 URL")
   let framed = withUnsafeBytes(of: UInt64(imageBytes.count).bigEndian) { Data($0) } + imageBytes
   check(
     picture.fingerprint == Fingerprint.digest(types: ["public.png"], payload: framed), "流式哈希兼容旧库")

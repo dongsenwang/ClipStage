@@ -231,8 +231,8 @@
 "图像缩放" = "Image Zoom";
 "恢复到 100%" = "Reset to 100%";
 "拖动 ClipStage 到权限列表" = "Drag ClipStage to the permissions list";
-"将 ClipStage 拖到上方列表以允许录屏" = "Drag ClipStage to the list above for Screen Recording";
-"将 ClipStage 拖到上方列表以允许辅助功能" = "Drag ClipStage to the list above for Accessibility";
+"将 ClipStage 拖到上方列表以允许录屏" = "Drag ClipStage above to allow screen recording";
+"将 ClipStage 拖到上方列表以允许辅助功能" = "Drag ClipStage above to allow Accessibility";
 "颜色预览" = "Color Preview";
 "打开系统设置" = "Open System Settings";
 "拖到系统设置列表，再打开对应权限" = "Drag into System Settings, then enable the permission";
