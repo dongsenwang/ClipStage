@@ -132,7 +132,13 @@ import ScreenCaptureKit
     let poller: PasteboardPoller
     let shortcuts: Shortcuts
     private var preferences: SettingsWindow?
-    func recheck() { preferences?.recheck() }
+    func recheck() {
+        poller.restart()
+        preferences?.recheck()
+    }
+    @objc func recheckClipboard(_ note: Notification) {
+        if poller.accessDenied { poller.restart() }
+    }
     var settings: SettingsWindow {
         if let preferences { return preferences }
         let settings = SettingsWindow(store: store, defaults: defaults, shortcuts: shortcuts)
@@ -185,6 +191,7 @@ import ScreenCaptureKit
     private var pendingEncodings = [UUID: Task<Void, Never>]()
     private func cancelEncodings() {
         // Cancel even tasks whose queue wait has not started yet.
+        poller.cancelConversion()
         for task in pendingCopies.values { task.cancel() }
         for task in pendingEncodings.values { task.cancel() }
         copyBatch = nil
@@ -524,6 +531,8 @@ import ScreenCaptureKit
         shortcuts.bind()
         poller.start()
         let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(recheckClipboard(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in sleepEvents + wakeEvents {
             center.addObserver(self, selector: #selector(power), name: name, object: nil)
         }

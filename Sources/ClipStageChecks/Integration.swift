@@ -5,7 +5,7 @@ import ClipStageCore
 import ClipStageKit
 import ClipStageStore
 
-@MainActor func integration() throws {
+@MainActor func integration() async throws {
   check(
     HistoryScope.links.matches(
       kind: "text", title: "HTTPS://EXAMPLE.ORG", text: nil, query: "example"),
@@ -70,7 +70,17 @@ import ClipStageStore
     && board.types?.contains(PasteboardPoller.marker) == true, "识别与翻译复制到指定板")
   board.clearContents()
   defer { board.releaseGlobally() }
-  let poller = PasteboardPoller(board, defaults: prefs)
+  var denied = true
+  let poller = PasteboardPoller(board, defaults: prefs, denied: { denied })
+  poller.start()
+  check(poller.accessDenied && !poller.polling, "拒绝剪贴板访问时停表")
+  denied = false
+  poller.restart()
+  check(!poller.accessDenied && poller.polling, "恢复授权后复检重启")
+  denied = true
+  poller.poll(source: nil)
+  check(!poller.polling, "剪贴板未变化时撤权仍停表")
+  denied = false
   prefs.set(0.25, forKey: "pollInterval")
   poller.start()
   check(poller.idleInterval == 0.25, "采集间隔读取隔离的设置")
@@ -231,6 +241,26 @@ import ClipStageStore
     picture.fingerprint == Fingerprint.digest(types: ["public.png"], payload: framed), "流式哈希兼容旧库")
   publish([itemWithPNG(picture.assets[0].1)])
   check(results.last?.fingerprint == picture.fingerprint, "PNG 采集指纹稳定")
+  guard let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation else { throw CocoaError(.fileReadUnknown) }
+  let dual = itemWithPNG(imageBytes)
+  dual.setData(tiff, forType: .tiff)
+  publish([dual])
+  check(results.last?.assets.count == 1 && results.last?.assets.first?.0 == "public.png", "已有 PNG 时不重复采集 TIFF")
+  func tiffItem() -> NSPasteboardItem {
+    let value = NSPasteboardItem()
+    value.setData(tiff, forType: .tiff)
+    return value
+  }
+  let baseline = results.count
+  publish([tiffItem()])
+  check(results.count == baseline, "TIFF 转码不阻塞采集返回")
+  for _ in 0..<200 where results.count == baseline { try await Task.sleep(for: .milliseconds(10)) }
+  check(results.count == baseline + 1 && results.last?.assets.last?.0 == "public.png", "后台归一化 TIFF 为 PNG")
+  publish([tiffItem()])
+  board.clearContents()
+  board.setString("new", forType: .string)
+  try await Task.sleep(for: .milliseconds(200))
+  check(results.count == baseline + 1, "拒收旧剪贴板代次的后台图片")
   let imageRow = try picture.save(store, source: nil)
   let thumb = try store.activeClips(limit: 20).first?.thumbPath ?? ""
   check(

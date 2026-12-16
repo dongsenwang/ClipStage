@@ -13,6 +13,27 @@ import ImageIO
   var changed: () -> Void = {}
   let table = HistoryTable()
   var rows = [ClipRow]()
+  private var query = ""
+
+  static func highlighted(_ title: String, body: String?, query: String) -> NSAttributedString {
+    var display = title
+    if !query.isEmpty, !display.localizedCaseInsensitiveContains(query), let body,
+       let match = body.range(of: query, options: .caseInsensitive, locale: .current) {
+      let start = body.index(match.lowerBound, offsetBy: -8, limitedBy: body.startIndex) ?? body.startIndex
+      display = (start == body.startIndex ? "" : "…") + String(body[start...].prefix(180))
+        .replacingOccurrences(of: "\n", with: " ")
+    }
+    let result = NSMutableAttributedString(string: display)
+    guard !query.isEmpty else { return result }
+    var cursor = display.startIndex
+    while cursor < display.endIndex, let hit = display.range(of: query, options: .caseInsensitive,
+      range: cursor..<display.endIndex, locale: .current), hit.upperBound > cursor {
+      result.addAttributes([.backgroundColor: NSColor.systemYellow, .foregroundColor: NSColor.black],
+                           range: NSRange(hit, in: display))
+      cursor = hit.upperBound
+    }
+    return result
+  }
   var selected: ClipRow? {
     rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
   }
@@ -74,9 +95,10 @@ import ImageIO
         URL(fileURLWithPath: String($0)).lastPathComponent
       }
       .joined(separator: ", ") : row.shortTitle
-    cell.heading.stringValue = title.isEmpty ? row.title : title
     cell.note.stringValue = row.detail
     cell.heading.font = .systemFont(ofSize: 13, weight: .medium)
+    cell.heading.attributedStringValue = HistoryListView.highlighted(title.isEmpty ? row.title : title,
+      body: row.text, query: self?.query ?? "")
     cell.note.textColor = Ink.muted
     cell.note.font = .systemFont(ofSize: 11.5)
     cell.setAccessibilityLabel(cell.heading.stringValue + " " + row.detail)
@@ -103,7 +125,9 @@ import ImageIO
     hasVerticalScroller = true
     documentView = table
   }
-  func show(_ items: [ClipRow], select id: String? = nil) {
+  func show(_ items: [ClipRow], select id: String? = nil, query: String = "") {
+    let queryChanged = self.query != query
+    self.query = query
     table.resetRange()
     let prior = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     rows = items
@@ -112,7 +136,7 @@ import ImageIO
     snapshot.appendItems(items.map(\.id))
     snapshot.reloadItems(
       items.compactMap { item in
-        guard let previous = prior[item.id], previous != item else { return nil }
+        guard let previous = prior[item.id], queryChanged || previous != item else { return nil }
         return item.id
       })
     source.apply(snapshot, animatingDifferences: false)

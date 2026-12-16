@@ -373,7 +373,8 @@ final class PreviewText: NSTextView {
     } else {
       count.textColor = Ink.muted
     }
-    destination.stringValue = first == nil ? (panel.poller.pausedByUser ? L("暂停采集") : "") : ""
+    destination.stringValue = panel.poller.accessDenied ? L("剪贴板访问被拒，采集已暂停")
+      : first == nil && panel.poller.pausedByUser ? L("暂停采集") : ""
     compare.bezelColor = first == nil ? nil : .controlAccentColor
     paste.bezelColor = first == nil ? .controlAccentColor : nil
     paste.toolTip = [panel.targetApp?.localizedName, L("列表中按 ⇧↩ 使用纯文本，⌘1–9 使用第 1 至 9 项")]

@@ -136,7 +136,7 @@ do { try checkStorageGuard() } catch { check(false, "存储守卫测试异常：
 do { try checkContentDedup() } catch { check(false, "内容去重测试异常：\(error)") }
 do { try checkDatabase() } catch { check(false, "数据库自检异常：\(error)") }
 
-do { try integration() } catch { check(false,"集成测试异常：\(error)") }
+do { try await integration() } catch { check(false,"集成测试异常：\(error)") }
 do {try await checkScroll()} catch {check(false,"滚动截图测试失败 \(error)")}
 print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
 exit(failures == 0 ? 0 : 1)

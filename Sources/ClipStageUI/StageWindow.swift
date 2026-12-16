@@ -187,8 +187,11 @@ private final class Handle: NSView {
   lazy var moreButton = tool("ellipsis.circle", "更多操作") { [weak self] in self?.showMore() }
   private func showMore() {
     let menu = NSMenu()
-    let items = ["在新视窗中打开", row.kind == "image" ? "缩放" : "切换等宽字体", "交换 A 和 B", "更换对比项", "锁定"]
+    let items = ["在新视窗中打开", row.kind == "image" ? "缩放" : "切换等宽字体", "交换 A 和 B", "更换对比项", "锁定", "复制纯文本"]
     for (index, name) in items.enumerated() where !(index == 1 && row.kind == "files") {
+      if index == 5 && !assets.contains(where: {
+        ["public.utf8-plain-text", "public.rtf"].contains(String($0.0.split(separator: ":").last ?? ""))
+      }) { continue }
       let item = menu.addItem(
         withTitle: L(name), action: #selector(performMore(_:)), keyEquivalent: "")
       item.target = self
@@ -209,6 +212,7 @@ private final class Handle: NSView {
     case 2: swap()
     case 3: manager?.requestPartner(self)
     case 4: lock()
+    case 5: copyPlainText()
     default: break
     }
   }
@@ -266,6 +270,7 @@ private final class Handle: NSView {
     label.font = .preferredFont(forTextStyle: .headline)
     label.textColor = .labelColor
     label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    label.maximumNumberOfLines = 1
     label.lineBreakMode = .byTruncatingTail
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let icon = NSImageView(
@@ -292,12 +297,12 @@ private final class Handle: NSView {
       : row.kind == "image"
         ? (row.text ?? row.title) : String(format: L("%d 个字符"), (row.text ?? "").count)
     summary.textColor = Ink.muted
-    summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    summary.setContentCompressionResistancePriority(.init(200), for: .horizontal)
     format.isHidden = row.kind == "files"
     let bar = stack(
       viewer
         ? [
-          icon, summary, slot, flexibleGap(), slider, topButton,
+          icon, label, summary, slot, flexibleGap(), slider, topButton,
           tool("doc.on.doc", "复制") { [weak self] in self?.copyAll() }, format,
           tool("rectangle.split.2x1", "并排") { [weak self] in self?.pair(false) },
         ]
@@ -394,6 +399,10 @@ private final class Handle: NSView {
       mono ? .monospacedSystemFont(ofSize: 12.5, weight: .regular) : .systemFont(ofSize: 13.5)
   }
   func pair(_ overlay: Bool) { manager?.pair(self, overlay: overlay) }
+  func copyPlainText() {
+    guard let board = manager?.board, let text = PasteboardWriter.plainText([assets]),
+      PasteboardWriter.write(text, to: board) else { NSSound.beep(); return }
+  }
   func copyAll() {
     if let board = manager?.board, !PasteboardWriter.write(assets, to: board) { NSSound.beep() }
   }

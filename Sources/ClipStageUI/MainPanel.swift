@@ -238,7 +238,7 @@ import ClipStageStore
         query.isEmpty || searchIndex[i].localizedCaseInsensitiveContains(query) else { return nil }
       return row
     }
-    list.show(result, select: result.max { $0.lastCopiedAt < $1.lastCopiedAt }?.id)
+    list.show(result, select: result.max { $0.lastCopiedAt < $1.lastCopiedAt }?.id, query: query)
     workspace.update()
   }
   package override func sendEvent(_ event: NSEvent) {
@@ -266,8 +266,11 @@ import ClipStageStore
         filter()
       }
       if firstResponder === list.table {
-        if modifiers == .command, let key = event.charactersIgnoringModifiers,
-          key.count == 1, let number = Int(key), (1...9).contains(number) {
+        let digitKeys: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+        if modifiers == .command,
+          let number = digitKeys.firstIndex(of: event.keyCode).map({ $0 + 1 })
+            ?? event.charactersIgnoringModifiers.flatMap({ $0.count == 1 ? Int($0) : nil }),
+          (1...9).contains(number) {
           guard !event.isARepeat, list.rows.indices.contains(number - 1) else { return }
           list.select(number - 1)
           paste()

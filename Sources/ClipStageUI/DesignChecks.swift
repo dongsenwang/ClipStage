@@ -426,7 +426,7 @@ extension MainPanel {
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     defaults.set(savedClick, forKey: "singleClickPaste")
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-      let chars = [0: "a", 19: "2", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
+      let chars = [0: "a", 19: "é", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
@@ -473,7 +473,10 @@ extension MainPanel {
     guard list.rows.isEmpty else { print("FAIL debounce"); throw CocoaError(.fileReadUnknown) }
     search.stringValue = ""
     filter()
-    print("PASS list shortcuts, search focus and debounce")
+    let hit = HistoryListView.highlighted("Title", body: "Title\nNeEdLe needle", query: "needle")
+    guard hit.string.contains("NeEdLe"), hit.attribute(.backgroundColor, at: hit.length - 1, effectiveRange: nil) != nil
+    else { throw CocoaError(.fileReadUnknown) }
+    print("PASS search highlighting, physical digit, list shortcuts, search focus and debounce")
     print("PASS select all and shift range growth and reversal")
     print("PASS multi-selection, contextual menu, inversion and viewer opacity")
     try render(self, "history")
@@ -578,10 +581,14 @@ extension MainPanel {
     print("PASS PDFKit original document, Quick Look item switch, missing file clears old preview")
     try render(viewers.windows[1], "text-viewer")
     let textStage = viewers.windows[1]
+    textStage.copyPlainText()
+    guard poller.board.string(forType: .string) == textStage.row.text,
+          poller.board.types?.contains(PasteboardPoller.marker) == true,
+          poller.board.types?.contains(.rtf) == false else { throw CocoaError(.fileReadUnknown) }
     let oldTextWidth = textStage.scroll.text.frame.width
     textStage.setContentSize(.init(width: 440, height: 320))
     textStage.contentView?.layoutSubtreeIfNeeded()
-    guard textStage.scroll.text.frame.width < oldTextWidth else {
+    guard textStage.slider.frame.width >= 64, textStage.scroll.text.frame.width < oldTextWidth else {
       print("FAIL text resize")
       throw CocoaError(.fileReadUnknown)
     }

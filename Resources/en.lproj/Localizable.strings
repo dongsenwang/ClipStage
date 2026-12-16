@@ -218,3 +218,5 @@
 "提取文字和二维码" = "Extract Text and QR Codes";
 "未识别到文字或二维码" = "No text or QR codes detected";
 "列表中按 ⇧↩ 使用纯文本，⌘1–9 使用第 1 至 9 项" = "In the list, use ⇧↩ for plain text or ⌘1–9 for items 1–9";
+"剪贴板访问被拒，采集已暂停" = "Clipboard access denied. Capture paused.";
+"复制纯文本" = "Copy Plain Text";
