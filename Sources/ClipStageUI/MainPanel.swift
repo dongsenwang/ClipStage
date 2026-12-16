@@ -81,7 +81,7 @@ import ClipStageStore
   var mini: MiniPanel?
   let toast = ToastHUD()
   var pasteTrigger: PasteTriggerMode { PasteTriggerMode.read(defaults) }
-  private var modifierPasteSelection: [String]?
+  private(set) var modifierPasteSelection: [String]?
   private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control]
 
   private var selectedHistory: [ClipRow] {

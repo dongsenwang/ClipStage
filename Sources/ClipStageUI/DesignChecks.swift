@@ -51,6 +51,17 @@ extension MainPanel {
     table.mouseDown(with: down)
   }
 
+  private func waitForDesignState(_ label: String, until ready: () -> Bool) throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    while !ready() {
+      guard ProcessInfo.processInfo.systemUptime < deadline else {
+        print("FAIL", label)
+        throw CocoaError(.fileReadUnknown)
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+  }
+
   func verifyClickPreference() throws {
     let key = PasteTriggerMode.key
     let legacy = PasteTriggerMode.legacyKey
@@ -81,14 +92,28 @@ extension MainPanel {
     }
     func modifySelection(_ index: Int, flags: NSEvent.ModifierFlags) throws {
       let table = list.table
+      makeFirstResponder(table)
+      contentView?.layoutSubtreeIfNeeded()
       table.scrollRowToVisible(index)
+      table.enclosingScrollView?.layoutSubtreeIfNeeded()
+      table.layoutSubtreeIfNeeded()
+      try waitForDesignState("modifier click row visibility and focus") {
+        let row = table.rect(ofRow: index)
+        return firstResponder === table && table.visibleRect.contains(NSPoint(x: row.midX, y: row.midY))
+      }
       let row = table.rect(ofRow: index)
+      let selection = table.selectedRowIndexes.union([index])
+      let expectedIDs = selection.map { list.rows[$0].id }
       guard let event = NSEvent.mouseEvent(with: .leftMouseDown,
         location: table.convert(NSPoint(x: row.midX, y: row.midY), to: nil), modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         eventNumber: 0, clickCount: 1, pressure: 1)
       else { throw CocoaError(.fileReadUnknown) }
       sendEvent(event)
+      try waitForDesignState("modifier batch selected and armed") {
+        firstResponder === table && table.selectedRowIndexes == selection
+          && modifierPasteSelection == expectedIDs && NSEvent.pressedMouseButtons == 0
+      }
     }
 
     mode(.confirm)
@@ -677,8 +702,9 @@ extension MainPanel {
     search.stringValue = "no-such-result"
     controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
     guard !list.rows.isEmpty else { throw CocoaError(.fileReadUnknown) }
-    RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-    guard list.rows.isEmpty else { print("FAIL debounce"); throw CocoaError(.fileReadUnknown) }
+    try waitForDesignState("search debounce") {
+      list.rows.isEmpty
+    }
     search.stringValue = ""
     filter()
     let hit = HistoryListView.highlighted("Title", body: "Title\nNeEdLe needle", query: "needle")
