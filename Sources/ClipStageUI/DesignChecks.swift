@@ -81,40 +81,10 @@ extension MainPanel {
     defaults.removeObject(forKey: legacy)
     guard pasteTrigger == .confirm else { throw CocoaError(.fileReadUnknown) }
     defaults.set(true, forKey: legacy)
-    guard pasteTrigger == .auto else { throw CocoaError(.fileReadUnknown) }
-
-    func keyEvent(_ type: NSEvent.EventType, code: UInt16, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
-      guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
-        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
-      else { throw CocoaError(.fileReadUnknown) }
-      return event
-    }
-    func modifySelection(_ index: Int, flags: NSEvent.ModifierFlags) throws {
-      let table = list.table
-      makeFirstResponder(table)
-      contentView?.layoutSubtreeIfNeeded()
-      table.scrollRowToVisible(index)
-      table.enclosingScrollView?.layoutSubtreeIfNeeded()
-      table.layoutSubtreeIfNeeded()
-      try waitForDesignState("modifier click row visibility and focus") {
-        let row = table.rect(ofRow: index)
-        return firstResponder === table && table.visibleRect.contains(NSPoint(x: row.midX, y: row.midY))
-      }
-      let row = table.rect(ofRow: index)
-      let selection = table.selectedRowIndexes.union([index])
-      let expectedIDs = selection.map { list.rows[$0].id }
-      guard let event = NSEvent.mouseEvent(with: .leftMouseDown,
-        location: table.convert(NSPoint(x: row.midX, y: row.midY), to: nil), modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
-        eventNumber: 0, clickCount: 1, pressure: 1)
-      else { throw CocoaError(.fileReadUnknown) }
-      sendEvent(event)
-      try waitForDesignState("modifier batch selected and armed") {
-        firstResponder === table && table.selectedRowIndexes == selection
-          && modifierPasteSelection == expectedIDs && NSEvent.pressedMouseButtons == 0
-      }
-    }
+    guard pasteTrigger == .doubleClick else { throw CocoaError(.fileReadUnknown) }
+    defaults.set(false, forKey: legacy)
+    defaults.set("auto", forKey: key)
+    guard pasteTrigger == .doubleClick else { throw CocoaError(.fileReadUnknown) }
 
     mode(.confirm)
     let generation = poller.board.changeCount
@@ -136,51 +106,8 @@ extension MainPanel {
     guard !isVisible, poller.board.string(forType: .string) == expected.text
     else { print("FAIL double-click paste"); throw CocoaError(.fileReadUnknown) }
 
-    mode(.auto)
     toggle()
-    let beforeAuto = poller.board.changeCount
-    filter()
-    list.select(1)
-    workspace.startPair(list.rows[0])
-    try clickTestRow(1)
-    guard workspace.paste.isHidden, isVisible, poller.board.changeCount == beforeAuto
-    else { print("FAIL comparison triggered auto paste"); throw CocoaError(.fileReadUnknown) }
-    workspace.first = nil
-    filter()
-    try clickTestRow(1)
-    guard !isVisible, poller.board.string(forType: .string) == expected.text
-    else { print("FAIL auto single click"); throw CocoaError(.fileReadUnknown) }
-
-    toggle()
-    let texts = list.rows.indices.filter { list.rows[$0].kind == "text" && list.rows[$0].text != nil }
-    guard texts.count >= 2 else { throw CocoaError(.fileReadUnknown) }
-    let indices = Array(texts.prefix(2))
-    let content = indices.compactMap { list.rows[$0].text }.joined(separator: "\n")
-    let release = try keyEvent(.flagsChanged, code: 55)
-    let beforeBatch = poller.board.changeCount
-    list.select(indices[0])
-    try modifySelection(indices[1], flags: .command)
-    sendEvent(try keyEvent(.keyDown, code: 53, flags: .command))
-    sendEvent(release)
-    guard isVisible, poller.board.changeCount == beforeBatch, list.table.numberOfSelectedRows == 2
-    else { print("FAIL auto batch escape"); throw CocoaError(.fileReadUnknown) }
-    list.select(indices[0])
-    try modifySelection(indices[1], flags: .command)
-    list.table.beganDragging()
-    sendEvent(release)
-    list.table.endedDragging()
-    guard isVisible, poller.board.changeCount == beforeBatch, list.table.numberOfSelectedRows == 2
-    else { print("FAIL auto batch drag"); throw CocoaError(.fileReadUnknown) }
-
-    list.select(indices[0])
-    try modifySelection(indices[1], flags: .command)
-    guard list.table.numberOfSelectedRows == 2, poller.board.changeCount == beforeBatch
-    else { throw CocoaError(.fileReadUnknown) }
-    sendEvent(release)
-    guard !isVisible, poller.board.string(forType: .string) == content
-    else { print("FAIL auto batch release"); throw CocoaError(.fileReadUnknown) }
-    toggle()
-    print("PASS paste trigger modes, footer layout, legacy preference, modifier release, escape and drag isolation")
+    print("PASS two paste trigger modes, footer layout and legacy migration")
   }
 
   package func exerciseClipboardMatrix(expectedTarget: NSRunningApplication, openers: [() -> Void]) throws {
@@ -253,16 +180,9 @@ extension MainPanel {
               else { print("FAIL matrix row visibility", label); throw CocoaError(.fileReadUnknown) }
               sendEvent(click)
             }
-            if mode == .auto {
-              try waitForDesignState("matrix modifier selection " + label) {
-                firstResponder === list.table && modifierPasteSelection == indices.map { list.rows[$0].id }
-                  && NSEvent.pressedMouseButtons == 0
-              }
-              sendEvent(try keys(.flagsChanged, 55))
-            }
           }
           guard board.changeCount != openingChange, board.types?.contains(PasteboardPoller.marker) == true,
-                isVisible == (mode != .auto)
+                isVisible
           else { print("FAIL matrix selection", label); throw CocoaError(.fileReadUnknown) }
           switch kind {
           case 0:
@@ -298,7 +218,7 @@ extension MainPanel {
     sendEvent(try keys(.keyDown, 125))
     guard current?.id == text.id, board.string(forType: .string) == phrase
     else { print("FAIL arrow clipboard sync"); throw CocoaError(.fileReadUnknown) }
-    print("PASS clipboard matrix: 3 trigger modes × 3 entry routes × 4 selections, plus arrow sync")
+    print("PASS clipboard matrix: 2 trigger modes × 3 entry routes × 4 selections, plus arrow sync")
   }
 
   package func verifyHistoryRangeAndMarquee() throws {
@@ -379,17 +299,19 @@ extension MainPanel {
       }
     }
 
-    try open(.doubleClick)
-    try clickTestRow(0)
-    try sendEvent(mouse(.leftMouseDown, point(1), flags: .command))
-    let beforeDoubleClick = board.changeCount
-    let expectedDoubleClick = text(in: 0...1)
-    try clickTestRow(1)
-    guard isVisible, table.selectedRowIndexes == [0, 1], board.changeCount == beforeDoubleClick
-    else { print("FAIL first click collapsed multi-selection"); throw CocoaError(.fileReadUnknown) }
-    try clickTestRow(1, count: 2)
-    guard !isVisible, board.string(forType: .string) == expectedDoubleClick
-    else { print("FAIL selected row double-click lost a batch item"); throw CocoaError(.fileReadUnknown) }
+    for mode in PasteTriggerMode.allCases {
+      try open(mode)
+      try clickTestRow(0)
+      try sendEvent(mouse(.leftMouseDown, point(1), flags: .command))
+      let beforeDoubleClick = board.changeCount
+      let expectedDoubleClick = text(in: 0...1)
+      try clickTestRow(1)
+      guard isVisible, table.selectedRowIndexes == [0, 1], board.changeCount == beforeDoubleClick
+      else { print("FAIL first click collapsed multi-selection"); throw CocoaError(.fileReadUnknown) }
+      try clickTestRow(1, count: 2)
+      guard !isVisible, board.string(forType: .string) == expectedDoubleClick
+      else { print("FAIL selected row double-click lost a batch item"); throw CocoaError(.fileReadUnknown) }
+    }
 
     try open(.doubleClick)
     try clickTestRow(0)
@@ -400,22 +322,6 @@ extension MainPanel {
     }
     guard isVisible, board.string(forType: .string) == list.rows[1].text else { throw CocoaError(.fileReadUnknown) }
     print("PASS double-click preserves selection, single click collapses after the system interval")
-
-    try open(.auto)
-    list.select(0)
-    let expectedShift = text(in: 0...3)
-    let generation = board.changeCount
-    try sendEvent(mouse(.leftMouseDown, point(3), flags: .shift))
-    try waitForDesignState("Shift batch ready to paste") {
-      firstResponder === table && table.selectedRowIndexes == IndexSet(integersIn: 0...3)
-        && modifierPasteSelection == (0...3).map { list.rows[$0].id }
-        && NSEvent.pressedMouseButtons == 0
-    }
-    guard board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
-    sendEvent(try key(.flagsChanged, 56))
-    guard !isVisible, board.string(forType: .string) == expectedShift else {
-      print("FAIL Shift release"); throw CocoaError(.fileReadUnknown)
-    }
 
     try open(.confirm)
     let last = table.rect(ofRow: 4)
@@ -443,13 +349,15 @@ extension MainPanel {
     guard isVisible, table.marqueeRect == nil, table.selectedRowIndexes == [0, 1, 2],
           board.changeCount == beforeCancel else { throw CocoaError(.fileReadUnknown) }
 
-    try open(.auto)
-    let expectedMarquee = text(in: 1...2)
+    try open(.doubleClick)
     try drag(from: point(1), to: point(2, x: 120), flags: .option)
-    guard !isVisible, table.marqueeRect == nil, board.string(forType: .string) == expectedMarquee,
+    let beforeRelease = board.changeCount
+    sendEvent(try key(.flagsChanged, 58))
+    guard isVisible, table.marqueeRect == nil, table.selectedRowIndexes == [1, 2],
+          board.changeCount == beforeRelease, board.string(forType: .string) == text(in: 1...2),
           !exported, NSPasteboard.general.changeCount == beforeGeneral
-    else { print("FAIL auto marquee or clipboard isolation"); throw CocoaError(.fileReadUnknown) }
-    print("PASS Shift click anchor, modifier release, marquee hit testing, cancel and export isolation")
+    else { print("FAIL marquee selection or clipboard isolation"); throw CocoaError(.fileReadUnknown) }
+    print("PASS Shift click anchor, marquee hit testing, cancel and export isolation")
   }
 
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
@@ -872,8 +780,6 @@ extension MainPanel {
           NSPasteboard.general.changeCount == generationBefore
     else { print("FAIL combined text drag"); throw CocoaError(.fileReadUnknown) }
     let dragBoardChange = poller.board.changeCount
-    let clickPreference = defaults.object(forKey: "singleClickPaste")
-    defaults.set(true, forKey: "singleClickPaste")
     list.select(fileIndex)
     var draggedItems = 0
     var nativeDragImage = false
@@ -887,7 +793,6 @@ extension MainPanel {
     try clickTestRow(fileIndex, movement: 4)
     list.table.startDrag = nil
     list.table.endedDragging()
-    defaults.set(clickPreference, forKey: "singleClickPaste")
     guard nativeDragImage, draggedItems == fixtures.count, list.table.selectedRowIndexes == [fileIndex],
           isVisible, poller.board.changeCount == dragBoardChange,
           NSPasteboard.general.changeCount == generationBefore
@@ -908,8 +813,6 @@ extension MainPanel {
     try verifyClickPreference()
     let table = list.table
     let multiGeneration = poller.board.changeCount
-    let savedClick = defaults.object(forKey: "singleClickPaste")
-    defaults.set(true, forKey: "singleClickPaste")
     func event(_ i: Int, _ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
       let rect = table.rect(ofRow: i)
       guard let e = NSEvent.mouseEvent(with: type,
@@ -923,7 +826,7 @@ extension MainPanel {
     sendEvent(try event(2, .leftMouseDown, .control))
     sendEvent(try event(1, .leftMouseDown, .control))
     let menu = table.menu(for: try event(0, .rightMouseDown, []))
-    guard isVisible, multiGeneration == poller.board.changeCount, table.selectedRowIndexes == [0,2],
+    guard isVisible, multiGeneration != poller.board.changeCount, table.selectedRowIndexes == [0,2],
       menu?.items.filter({ $0.isSeparatorItem }).count == 2,
       menu?.items.first?.action == #selector(paste),
       menu?.items.first?.title == workspace.paste.title,
@@ -936,7 +839,6 @@ extension MainPanel {
     else { throw CocoaError(.fileReadUnknown) }
     _ = table.menu(for: try event(0, .rightMouseDown, []))
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
-    defaults.set(savedClick, forKey: "singleClickPaste")
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
       let chars = [0: "a", 6: "z", 19: "é", 35: "p", 51: "\u{7f}", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,

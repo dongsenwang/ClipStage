@@ -82,7 +82,6 @@ import ClipStageStore
   var mini: MiniPanel?
   let toast = ToastHUD()
   var pasteTrigger: PasteTriggerMode { PasteTriggerMode.read(defaults) }
-  private(set) var modifierPasteSelection: [String]?
   private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control, .shift]
 
   private var selectedHistory: [ClipRow] {
@@ -91,13 +90,7 @@ import ClipStageStore
 
   package func refreshPasteTrigger() {
     list.table.cancelPendingSingleClick()
-    modifierPasteSelection = nil
     workspace.update()
-  }
-
-  private var canAutomaticallyPaste: Bool {
-    pasteTrigger == .auto && mini == nil && isVisible && !busy && attachedSheet == nil
-      && NSApp.modalWindow == nil && !list.table.exporting && !quickLookActive && workspace.first == nil
   }
 
   private var removedBatches = [(ids: [String], pinned: Set<String>)]()
@@ -154,21 +147,8 @@ import ClipStageStore
     list.table.target = self
     list.table.action = #selector(clickHistory(_:))
     list.table.doubleAction = #selector(doubleClickHistory(_:))
-    list.table.preservesSelectionForDoubleClick = { [weak self] in self?.pasteTrigger == .doubleClick }
-    list.table.modifierSelectionCommitted = { [weak self] in
-      guard let self else { return }
-      modifierPasteSelection = nil
-      if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2 {
-        modifierPasteSelection = selectedHistory.map(\.id)
-      } else {
-        syncExplicitSelection()
-      }
-    }
-    list.table.marqueeCommitted = { [weak self] in
-      guard let self else { return }
-      if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2 { paste() }
-      else { syncExplicitSelection() }
-    }
+    list.table.modifierSelectionCommitted = { [weak self] in self?.syncExplicitSelection() }
+    list.table.marqueeCommitted = { [weak self] in self?.syncExplicitSelection() }
     let menu = NSMenu()
     for (title, action) in [
       ("粘贴 ↩", #selector(paste)), ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
@@ -186,20 +166,13 @@ import ClipStageStore
     list.changed = { [weak self] in self?.workspace.update() }
   }
   // AppKit also changes selection during search, reload and keyboard navigation.
-  // Only a click on a real row may commit a paste.
   @objc private func clickHistory(_ table: NSTableView) {
     guard list.table.committedClickRow != nil else { return }
-    if canAutomaticallyPaste { commitClick(table) }
-    else { syncExplicitSelection() }
+    syncExplicitSelection()
   }
   @objc private func doubleClickHistory(_ table: NSTableView) {
-    commitClick(table, allowsMultiple: pasteTrigger == .doubleClick)
-  }
-  private func commitClick(_ table: NSTableView, allowsMultiple: Bool = false) {
     guard let clicked = list.table.committedClickRow, table.isRowSelected(clicked),
-      allowsMultiple || table.numberOfSelectedRows == 1,
-      isVisible, attachedSheet == nil, workspace.first == nil
-    else { return }
+          isVisible, attachedSheet == nil, workspace.first == nil else { return }
     paste()
   }
 
@@ -219,7 +192,7 @@ import ClipStageStore
   }
 
   private func syncExplicitSelection() {
-    guard pasteTrigger != .auto, mini == nil, isVisible, attachedSheet == nil,
+    guard mini == nil, isVisible, attachedSheet == nil,
           NSApp.modalWindow == nil, !busy, !list.table.exporting else { return }
     let selected = selectedHistory
     guard !selected.isEmpty else { return }
@@ -274,7 +247,6 @@ import ClipStageStore
   }
   package override func resignKey() {
     list.table.cancelPendingSingleClick()
-    modifierPasteSelection = nil
     super.resignKey()
     guard !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
       isVisible, poller.isPanelOpen
@@ -304,7 +276,6 @@ import ClipStageStore
   }
   package override func close() {
     list.table.cancelPendingSingleClick()
-    modifierPasteSelection = nil
     closeQuickLook(focus: false)
     pendingSearch?.cancel()
     pendingSearch = nil
@@ -376,21 +347,6 @@ import ClipStageStore
   }
   package override func sendEvent(_ event: NSEvent) {
     let selectionKeys = event.modifierFlags.intersection(Self.selectionModifiers)
-    if event.type == .flagsChanged, selectionKeys.isEmpty, let pending = modifierPasteSelection {
-      modifierPasteSelection = nil
-      if canAutomaticallyPaste, firstResponder === list.table, NSEvent.pressedMouseButtons == 0,
-         selectedHistory.map(\.id) == pending {
-        paste()
-        return
-      }
-    }
-    if event.type == .keyDown, event.keyCode == 53, modifierPasteSelection != nil {
-      modifierPasteSelection = nil
-      return
-    }
-    if [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .keyDown].contains(event.type) {
-      modifierPasteSelection = nil
-    }
     if event.type == .keyDown {
       let editing = firstResponder as? NSTextView
       if editing?.hasMarkedText() == true || (event.keyCode == 49 && editing != nil) {

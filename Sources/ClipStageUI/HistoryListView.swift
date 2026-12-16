@@ -241,7 +241,6 @@ final class HistoryTable: NSTableView {
   var startDrag: (([NSDraggingItem], NSEvent) -> Void)?
   var modifierSelectionCommitted: (() -> Void)?
   var marqueeCommitted: (() -> Void)?
-  var preservesSelectionForDoubleClick: (() -> Bool)?
   private var pendingSingleClick: Timer?
   private var marquee: HistoryMarquee?
   var marqueeRect: NSRect? { marquee?.frame }
@@ -260,7 +259,7 @@ final class HistoryTable: NSTableView {
   }
 
   private func handleClick(on row: Int, count: Int) {
-    if preservesSelectionForDoubleClick?() == true, numberOfSelectedRows > 1, isRowSelected(row) {
+    if numberOfSelectedRows > 1, isRowSelected(row) {
       if count == 2 {
         sendClickAction(doubleAction, row: row)
         return

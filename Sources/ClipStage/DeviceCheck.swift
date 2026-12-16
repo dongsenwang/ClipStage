@@ -253,9 +253,10 @@
             input.clearContents()
             input.setString(sample, forType: .string)
             session.poller.poll(source: "test")
-            let useClick = i > 2
-            prefs.set(useClick, forKey: "singleClickPaste")
-            if useClick {
+            let useDoubleClick = i > 2
+            prefs.set(useDoubleClick ? "doubleClick" : "confirm", forKey: "pasteTriggerMode")
+            session.panel.refreshPasteTrigger()
+            if useDoubleClick {
               input.clearContents()
               input.setString("Top row", forType: .string)
               session.poller.poll(source: "test")
@@ -278,8 +279,8 @@
                 Paster.captureTarget()?.processIdentifier == target.processIdentifier)
               throw CocoaError(.fileReadUnknown)
             }
-            if useClick {
-              try session.panel.clickTestRow(1)
+            if useDoubleClick {
+              try session.panel.clickTestRow(1, count: 2)
             } else {
               guard
                 let event = NSEvent.keyEvent(
@@ -303,7 +304,7 @@
             }
             print(
               "PASS hotkey, foreground and receiver Cmd-V",
-              useClick ? "second-row click" : "return",
+              useDoubleClick ? "second-row double-click" : "return",
               i)
           }
           if let fixture = ocrFixture {
