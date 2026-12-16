@@ -46,6 +46,7 @@ extension ClipStageCore.ClipPayload {
     private var skip = false
     private var boostUntil = Date.distantPast
     private let denied: () -> Bool
+    package var readData: (NSPasteboardItem, NSPasteboard.PasteboardType) -> Data? = { $0.data(forType: $1) }
     package private(set) var accessDenied = false
     package var polling: Bool { timer?.isValid == true }
     private var conversion: Task<Void, Never>?
@@ -130,97 +131,132 @@ extension ClipStageCore.ClipPayload {
         else { return }
         let all = Set(items.flatMap { $0.types.map(\.rawValue) })
         guard all.isDisjoint(with: ClipClassifier.ignoredTypes), !all.contains(Self.marker.rawValue) else { return }
-        let shapes = items.map {
-            ClipClassifier.ItemShape(types: Set($0.types.map(\.rawValue)), plainText: $0.types.contains(.string) ? $0.string(forType: .string) : nil)
+        let limits = StorageLimits(defaults: defaults)
+        var size = 0
+        // NSPasteboardItem has no preflight byte count. Check each materialized
+        // representation before decoding it or asking for another UTI.
+        func read(_ item: NSPasteboardItem, _ type: NSPasteboard.PasteboardType) throws -> Data? {
+            guard item.types.contains(type), let bytes = readData(item, type), !bytes.isEmpty else { return nil }
+            guard limits.accepts(bytes.count, after: size) else { throw CocoaError(.fileReadTooLarge) }
+            size += bytes.count
+            return bytes
         }
-        guard
-            case .accept(let accepted) = ClipClassifier.classify(shapes, enabled: enabled, ignoreRegexps: patterns)
-        else { return }
         let word = !all.isDisjoint(with: ["com.microsoft.link.source", "com.microsoft.object.link"])
-        let allowed = word ? accepted.intersection([NSPasteboard.PasteboardType.string.rawValue]) : accepted
-        var assets = [(String, Data)]()
-        var texts = [String]()
-        var paths = [String]()
-        // Resolve all file URLs before asking a provider for any rich data or previews.
-        if allowed.contains(NSPasteboard.PasteboardType.fileURL.rawValue), enabled.contains("public.file-url") {
-            for item in items where item.types.contains(.fileURL) {
-                guard let value = item.string(forType: .fileURL), let url = URL(string: value), url.isFileURL,
-                      (url.host ?? "").isEmpty || url.host == "localhost",
-                      let bytes = item.data(forType: .fileURL) else { continue }
-                let key = paths.isEmpty ? "public.file-url" : "\(paths.count):public.file-url"
-                paths.append(url.path)
-                assets.append((key, bytes))
+        var snapshot = items.map { Snapshot(types: Set($0.types.map(\.rawValue))) }
+        do {
+            for (i, item) in items.enumerated() {
+                if !word, enabled.contains("public.file-url"), let bytes = try read(item, .fileURL) {
+                    snapshot[i].file = bytes
+                }
+                if enabled.contains("public.utf8-plain-text") || !patterns.isEmpty {
+                    snapshot[i].plain = try read(item, .string)
+                }
             }
-            if !paths.isEmpty {
-                guard board.changeCount == generation else { return }
-                onCopy(.init(kind: "files", text: paths.joined(separator: "\n"), assets: assets), source)
-                return
+            if size <= 65536, !patterns.isEmpty, snapshot.contains(where: { $0.plain != nil }) {
+                let shapes = snapshot.map { item in
+                    ClipClassifier.ItemShape(types: item.types,
+                        plainText: item.plain.flatMap { String(data: $0, encoding: .utf8) })
+                }
+                guard case .accept = ClipClassifier.classify(shapes, enabled: enabled, ignoreRegexps: patterns)
+                else { return }
             }
+            if !snapshot.contains(where: { $0.file != nil }), !word {
+                for (i, item) in items.enumerated() {
+                    var hasPNG = false
+                    for type in Self.formats where type != .fileURL && type != .string && enabled.contains(type.rawValue) {
+                        if type == .tiff && hasPNG { continue }
+                        guard let bytes = try read(item, type) else { continue }
+                        if type == .png { hasPNG = true }
+                        snapshot[i].rich.append((type.rawValue, bytes))
+                    }
+                }
+            }
+        } catch { return }
+        guard board.changeCount == generation, size > 0 else { return }
+        let parse = { @Sendable [snapshot, enabled, patterns, size] in
+            Self.parse(snapshot, enabled: enabled, patterns: patterns, limits: limits, size: size)
         }
-        for (i, item) in items.enumerated() {
-            let shape = shapes[i]
-            guard case .accept = ClipClassifier.classify([shape], enabled: enabled) else { continue }
-            var hasPNG = false
-            for type in Self.formats where type != .fileURL && shape.types.contains(type.rawValue)
-                && allowed.contains(type.rawValue) && enabled.contains(type.rawValue) {
-                if type == .tiff && hasPNG { continue }
-                guard let data = item.data(forType: type), !data.isEmpty else { continue }
-                if type == .png { hasPNG = true }
-                if type == .string, let value = shape.plainText { texts.append(value) }
-                // v1 asset keys are unique per clip. Preserve item boundaries and Finder order.
-                assets.append((i == 0 ? type.rawValue : "\(i):\(type.rawValue)", data))
-            }
-        }
-        guard board.changeCount == generation, !assets.isEmpty else { return }
-        let kinds = Set(assets.map { PasteboardWriter.split($0.0).1 })
-        var text = texts.isEmpty ? nil : texts.joined(separator: "\n")
-        let kind: String
-        if !kinds.contains(.png), let tiff = assets.first(where: { PasteboardWriter.split($0.0).1 == .tiff }) {
-            let worker = Task.detached(priority: .utility) { () -> ClipPayload? in
-                guard !Task.isCancelled, let decoder = CGImageSourceCreateWithData(tiff.1 as CFData, nil),
-                      let image = CGImageSourceCreateImageAtIndex(decoder, 0, nil), !Task.isCancelled
-                else { return nil }
-                return try? ClipPayload.image(image)
-            }
-            conversion = Task { [weak self, assets, enabled, patterns] in
-                let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-                guard let self, let result, !Task.isCancelled, !self.pausedByUser,
-                      self.checkAccess(), self.enabled == enabled, self.patterns == patterns,
-                      !self.ignored.contains(source ?? ""), self.last == generation,
-                      self.board.changeCount == generation else { return }
-                let pngKey = String(tiff.0.dropLast("public.tiff".count)) + "public.png"
-                self.onCopy(.init(kind: "image", text: result.text,
-                    assets: assets + [(pngKey, result.assets[0].1)]), source)
-            }
+        if size <= 65536 && snapshot.allSatisfy({ $0.rich.isEmpty }) {
+            if let payload = parse(), board.changeCount == generation { onCopy(payload, source) }
             return
         }
-        if let data = assets.first(where: { PasteboardWriter.split($0.0).1 == .png })?.1 {
-            guard let decoder = CGImageSourceCreateWithData(data as CFData, nil),
-                let props = CGImageSourceCopyPropertiesAtIndex(decoder, 0, nil) as? [CFString: Any],
-                let width = props[kCGImagePropertyPixelWidth] as? Int,
-                let height = props[kCGImagePropertyPixelHeight] as? Int
-            else { return }
-            text = "PNG  ·  \(width) × \(height)"
-            kind = "image"
-        } else if kinds.contains(.rtf) {
-            kind = "rtf"
-        } else if kinds.contains(.html) {
-            kind = "html"
-        } else {
-            kind = "text"
+        let worker = Task.detached(priority: .utility, operation: parse)
+        conversion = Task { [weak self, enabled, patterns] in
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard let self, let result, !Task.isCancelled, !self.pausedByUser,
+                  self.checkAccess(), self.enabled == enabled, self.patterns == patterns,
+                  !self.ignored.contains(source ?? ""), self.last == generation,
+                  self.board.changeCount == generation else { return }
+            self.onCopy(result, source)
         }
-        if text == nil, let raw = assets.first?.1 {
-            text =
-                kind == "rtf"
-                ? NSAttributedString(rtf: raw, documentAttributes: nil)?.string : String(data: raw, encoding: .utf8)
-            if let text,
-                case .ignore = ClipClassifier.classify(
-                    [.init(types: ["public.utf8-plain-text"], plainText: text)],
-                    enabled: ["public.utf8-plain-text"], ignoreRegexps: patterns)
-            {
-                return
+    }
+
+    private struct Snapshot: Sendable {
+        let types: Set<String>
+        var file: Data?
+        var plain: Data?
+        var rich = [(String, Data)]()
+    }
+
+    private nonisolated static func parse(_ items: [Snapshot], enabled: Set<String>, patterns: [String],
+                                          limits: StorageLimits, size: Int) -> ClipPayload? {
+        guard !Task.isCancelled else { return nil }
+        let shapes = items.map { item in
+            ClipClassifier.ItemShape(types: item.types, plainText: item.plain.flatMap { String(data: $0, encoding: .utf8) })
+        }
+        guard case .accept = ClipClassifier.classify(shapes, enabled: enabled, ignoreRegexps: patterns),
+              !Task.isCancelled else { return nil }
+        var assets = [(String, Data)]()
+        var paths = [String]()
+        for item in items {
+            guard let bytes = item.file, let value = String(data: bytes, encoding: .utf8),
+                  let url = URL(string: value), url.isFileURL,
+                  (url.host ?? "").isEmpty || url.host == "localhost" else { continue }
+            let key = paths.isEmpty ? "public.file-url" : "\(paths.count):public.file-url"
+            paths.append(url.path)
+            assets.append((key, bytes))
+        }
+        if !paths.isEmpty { return .init(kind: "files", text: paths.joined(separator: "\n"), assets: assets) }
+        var texts = [String]()
+        var rich = [String: (String, Data)]()
+        for (i, item) in items.enumerated() {
+            guard case .accept = ClipClassifier.classify([shapes[i]], enabled: enabled) else { continue }
+            let prefix = i == 0 ? "" : "\(i):"
+            if enabled.contains("public.utf8-plain-text"), let data = item.plain, let value = shapes[i].plainText {
+                texts.append(value)
+                assets.append((prefix + "public.utf8-plain-text", data))
+            }
+            for (type, bytes) in item.rich {
+                if rich[type] == nil { rich[type] = (prefix, bytes) }
+                assets.append((prefix + type, bytes))
             }
         }
-        onCopy(.init(kind: kind, text: text, assets: assets), source)
+        guard !assets.isEmpty, !Task.isCancelled else { return nil }
+        if let (prefix, bytes) = rich["public.png"] ?? rich["public.tiff"] {
+            guard let decoder = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+            if rich["public.png"] == nil {
+                guard let image = CGImageSourceCreateImageAtIndex(decoder, 0, nil), !Task.isCancelled,
+                      let normalized = try? ClipPayload.image(image),
+                      limits.accepts(normalized.assets[0].1.count, after: size) else { return nil }
+                assets.append((prefix + "public.png", normalized.assets[0].1))
+            }
+            guard let props = CGImageSourceCopyPropertiesAtIndex(decoder, 0, nil) as? [CFString: Any],
+                  let width = props[kCGImagePropertyPixelWidth] as? Int,
+                  let height = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
+            return .init(kind: "image", text: "PNG  ·  \(width) × \(height)", assets: assets)
+        }
+        let kind = rich["public.rtf"] != nil ? "rtf" : rich["public.html"] != nil ? "html" : "text"
+        var text = texts.isEmpty ? nil : texts.joined(separator: "\n")
+        if text == nil {
+            if let raw = rich["public.rtf"]?.1 {
+                text = NSAttributedString(rtf: raw, documentAttributes: nil)?.string
+            } else if let raw = rich["public.html"]?.1 {
+                text = String(data: raw, encoding: .utf8)
+            }
+            guard let text, case .accept = ClipClassifier.classify(
+                [.init(types: ["public.utf8-plain-text"], plainText: text)],
+                enabled: ["public.utf8-plain-text"], ignoreRegexps: patterns) else { return nil }
+        }
+        return .init(kind: kind, text: text, assets: assets)
     }
 }

@@ -239,12 +239,24 @@ import ClipStageStore
   let framed = withUnsafeBytes(of: UInt64(imageBytes.count).bigEndian) { Data($0) } + imageBytes
   check(
     picture.fingerprint == Fingerprint.digest(types: ["public.png"], payload: framed), "流式哈希兼容旧库")
+  func waitForCopy(_ count: Int) async throws {
+    for _ in 0..<200 {
+      if results.count > count { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw CocoaError(.fileReadUnknown)
+  }
+  let beforePNG = results.count
   publish([itemWithPNG(picture.assets[0].1)])
+  check(results.count == beforePNG, "直接 PNG 属性解析异步返回")
+  try await waitForCopy(beforePNG)
   check(results.last?.fingerprint == picture.fingerprint, "PNG 采集指纹稳定")
   guard let tiff = NSBitmapImageRep(cgImage: image).tiffRepresentation else { throw CocoaError(.fileReadUnknown) }
   let dual = itemWithPNG(imageBytes)
   dual.setData(tiff, forType: .tiff)
+  let beforeDual = results.count
   publish([dual])
+  try await waitForCopy(beforeDual)
   check(results.last?.assets.count == 1 && results.last?.assets.first?.0 == "public.png", "已有 PNG 时不重复采集 TIFF")
   func tiffItem() -> NSPasteboardItem {
     let value = NSPasteboardItem()
@@ -261,6 +273,42 @@ import ClipStageStore
   board.setString("new", forType: .string)
   try await Task.sleep(for: .milliseconds(200))
   check(results.count == baseline + 1, "拒收旧剪贴板代次的后台图片")
+  let beforeRich = results.count
+  publish([item(#"{\rtf1\ansi example}"#, .rtf)])
+  check(results.count == beforeRich, "RTF 解析异步返回")
+  try await waitForCopy(beforeRich)
+  check(results.last?.kind == "rtf" && results.last?.text == "example", "后台提取 RTF 文本")
+  let large = String(repeating: "a", count: 65537)
+  let beforeLarge = results.count
+  publish([item(large)])
+  check(results.count == beforeLarge, "大文本异步返回")
+  try await waitForCopy(beforeLarge)
+  check(results.last?.text == large, "后台大文本内容完整")
+  let beforeStale = results.count
+  publish([itemWithPNG(imageBytes)])
+  publish([item(#"{\rtf1\ansi stale}"#, .rtf)])
+  publish([item("current")])
+  try await Task.sleep(for: .milliseconds(200))
+  check(results.count == beforeStale + 1 && results.last?.text == "current", "新代次取消旧 PNG 与 RTF")
+  let beforeLimit = results.count
+  var reads = 0
+  poller.readData = { object, type in
+    reads += 1
+    return object.data(forType: type)
+  }
+  prefs.set(1, forKey: "assetLimitMiB")
+  let oversize = item(String(repeating: "b", count: StorageLimits.mib + 1))
+  oversize.setData(imageBytes, forType: .png)
+  publish([oversize])
+  check(reads == 1 && results.count == beforeLimit, "单资产超限立即停止后续读取")
+  prefs.set(1, forKey: "entryLimitMiB")
+  reads = 0
+  let chunk = String(repeating: "c", count: 600000)
+  publish([item(chunk), item(chunk), item("skip")])
+  try await Task.sleep(for: .milliseconds(100))
+  check(reads == 2 && results.count == beforeLimit, "整条超限立即中止且不回调")
+  prefs.removeObject(forKey: "assetLimitMiB")
+  prefs.removeObject(forKey: "entryLimitMiB")
   let imageRow = try picture.save(store, source: nil)
   let thumb = try store.activeClips(limit: 20).first?.thumbPath ?? ""
   check(

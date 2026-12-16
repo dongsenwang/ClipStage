@@ -25,6 +25,10 @@ package struct StorageLimits: Sendable {
         hardBytes = bytes("hardLimitMiB", hardBytes)
     }
 
+    package func accepts(_ bytes: Int, after total: Int) -> Bool {
+        !enabled || ((assetBytes == 0 || bytes <= assetBytes) && (entryBytes == 0 || bytes <= entryBytes - total))
+    }
+
     package func warning(at bytes: Int) -> Bool {
         enabled && softBytes > 0 && bytes >= softBytes
     }
