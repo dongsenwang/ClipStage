@@ -53,6 +53,7 @@ import Vision
   override var canBecomeKey: Bool { true }
   let canvas: MarkupCanvas
   let scroll = NSScrollView()
+  lazy var zoomControls = ZoomControls(scroll)
   var submit: (CGImage, Bool) -> Void = { _, _ in }
   var cancel: () -> Void = {}
   var record: () -> Void = {}
@@ -152,10 +153,7 @@ import Vision
     bar.spacing = 3
     bar.heightAnchor.constraint(equalToConstant: 40).isActive = true
     let zoom = stack([
-      reselectButton, status, NSView(),
-      tool("minus.magnifyingglass", "缩小") { [weak self] in self?.zoom(0.8) },
-      Button("100%") { [weak self] in self?.scroll.magnification = 1 },
-      tool("plus.magnifyingglass", "放大") { [weak self] in self?.zoom(1.25) },
+      reselectButton, status, flexibleGap(), zoomControls,
       Button("适应窗口") { [weak self] in self?.fit() },
     ])
     zoom.heightAnchor.constraint(equalToConstant: 36).isActive = true
@@ -205,9 +203,6 @@ import Vision
     clip.scroll(to: clip.constrainBoundsRect(clip.bounds).origin)
     scroll.reflectScrolledClipView(clip)
   }
-  func zoom(_ factor: CGFloat) {
-    scroll.magnification = min(8, max(0.02, scroll.magnification * factor))
-  }
   func select(_ mode: MarkupCanvas.Mode) {
     canvas.mode = mode
     for (i, b) in tools.enumerated() {
@@ -228,6 +223,14 @@ import Vision
     guard event.type == .keyDown, attachedSheet == nil, !(firstResponder is NSText) else { return false }
     let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
     let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    if flags == .command || flags == [.command, .shift] {
+      switch key {
+      case "+", "=": zoomControls.multiply(1.25); return true
+      case "-", "_": zoomControls.multiply(0.8); return true
+      case "0" where flags == .command: zoomControls.setScale(1); return true
+      default: break
+      }
+    }
     if flags.isEmpty {
       let codes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
       if let n = codes.firstIndex(of: event.keyCode).map({ $0 + 1 }) ?? Int(key),

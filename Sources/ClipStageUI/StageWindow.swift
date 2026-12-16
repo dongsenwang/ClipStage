@@ -228,6 +228,7 @@ private final class Handle: NSView {
     if frame == partner.frame { partner.pair(true) } else { pair(false) }
   }
   let scroll = DetailScroll()
+  private(set) var zoomControls: ZoomControls?
   let viewer: Bool
   private var expanded: NSRect?
   private var fixed = false
@@ -321,11 +322,23 @@ private final class Handle: NSView {
       bar.trailingAnchor.constraint(equalTo: handle.trailingAnchor, constant: -10),
       bar.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
     ])
-    scroll.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: root.bounds.height - 40)
+    let footer: CGFloat = row.kind == "image" ? 36 : 0
+    scroll.frame = NSRect(x: 0, y: footer, width: root.bounds.width, height: root.bounds.height - 40 - footer)
     scroll.autoresizingMask = [.width, .height]
     scroll.display(row, assets: assets, board: group.board)
     mono = row.codeStyle
     root.addSubview(scroll)
+    if footer > 0 {
+      let controls = ZoomControls(scroll)
+      zoomControls = controls
+      controls.translatesAutoresizingMaskIntoConstraints = false
+      root.addSubview(controls)
+      NSLayoutConstraint.activate([
+        controls.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+        controls.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        controls.heightAnchor.constraint(equalToConstant: footer),
+      ])
+    }
     root.addSubview(handle)
     if viewer {
       handle.translatesAutoresizingMaskIntoConstraints = false
@@ -338,7 +351,7 @@ private final class Handle: NSView {
         scroll.topAnchor.constraint(equalTo: handle.bottomAnchor),
         scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
         scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-        scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -footer),
       ])
     }
     place(self)
@@ -378,7 +391,9 @@ private final class Handle: NSView {
     if let original = expanded {
       setFrame(original, display: true)
       expanded = nil
+      zoomControls?.isHidden = false
     } else {
+      zoomControls?.isHidden = true
       expanded = frame
       setFrame(
         .init(x: frame.minX, y: frame.maxY - 40, width: frame.width, height: 40), display: true)

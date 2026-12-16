@@ -222,6 +222,13 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     print("PASS image fits resize and preserves manual magnification")
+    guard let zoom = layer.zoomControls else { throw CocoaError(.fileReadUnknown) }
+    try zoom.verifyScale()
+    guard zoom.convert(zoom.bounds, to: nil).maxY <= layer.scroll.convert(layer.scroll.bounds, to: nil).minY + 1,
+          zoom.convert(zoom.bounds, to: nil).maxY < center.minY else {
+      print("FAIL overlapping stage controls"); throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS stage zoom sync and opacity separation")
     viewers.closeAll()
     toggleAbove()
     viewer = originalViewer
@@ -234,6 +241,8 @@ extension MainPanel {
     try render(editor, "editor")
     try editor.verifyMarkupToolbar(render)
     try editor.verifyEditorKeys()
+    try editor.verifyZoomDrawing()
+    try verifyPermissionCard(render)
     guard SettingsWindow.keyLabel(49, " ") == "Space", SettingsWindow.keyLabel(122, nil) == "F1",
       SettingsWindow.keyLabel(123, nil) == "←"
     else { throw CocoaError(.fileReadUnknown) }
@@ -821,6 +830,10 @@ extension SettingsWindow {
     conflictIndex = 0
     shortcutIssue = .unavailable
     guard shortcutSummary == Shortcuts.Issue.unavailable.rawValue else { throw CocoaError(.fileReadUnknown) }
+    show(2)
+    title = "stale"
+    recheck()
+    guard title == L(Self.pages[2]) else { throw CocoaError(.fileReadUnknown) }
     show(0)
     guard conflictIndex == nil, shortcutIssue == nil else { throw CocoaError(.fileReadUnknown) }
     print("PASS shortcut conflict categories, cleanup and accessibility")
@@ -840,6 +853,11 @@ extension CaptureEditor {
       sendEvent(try key(UInt16(code), String(i + 1)))
       guard canvas.mode.rawValue == i, tools[i].state == .on else { throw CocoaError(.fileReadUnknown) }
     }
+    sendEvent(try key(29, "0", .command))
+    sendEvent(try key(24, "+", .command))
+    guard scroll.magnification > 1 else { throw CocoaError(.fileReadUnknown) }
+    sendEvent(try key(27, "-", .command))
+    guard abs(scroll.magnification - 1) < 0.01 else { throw CocoaError(.fileReadUnknown) }
     let original = saveButton.run
     var saves = 0
     saveButton.run = { saves += 1 }
@@ -856,4 +874,69 @@ extension CaptureEditor {
     guard saves == 1, canvas.mode == .spotlight else { throw CocoaError(.fileReadUnknown) }
     print("PASS editor digit tools, save shortcut and text focus isolation")
   }
+}
+
+extension ZoomControls {
+  func verifyScale() throws {
+    guard let scroll, scroll.allowsMagnification else { throw CocoaError(.fileReadUnknown) }
+    slider.doubleValue = -1
+    slide()
+    guard abs(scroll.magnification - 0.5) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+    scroll.magnification = 2
+    guard abs(slider.doubleValue - 1) < 0.001, percent.title == "200%" else {
+      print("FAIL zoom sync", slider.doubleValue, percent.title)
+      throw CocoaError(.fileReadUnknown)
+    }
+    percent.run()
+    guard scroll.magnification == 1 else { throw CocoaError(.fileReadUnknown) }
+  }
+}
+
+extension CaptureEditor {
+  func verifyZoomDrawing() throws {
+    try zoomControls.verifyScale()
+    defer { canvas.edits.removeAll(); select(.box); refresh(); fit() }
+    canvas.mode = .box
+    let originalInk = canvas.ink
+    defer { canvas.ink = originalInk }
+    canvas.ink = .red
+    for scale: CGFloat in [0.5, 2] {
+      scroll.magnification = scale
+      let origin = CGPoint(x: canvas.visibleRect.midX, y: canvas.visibleRect.midY)
+      func event(_ type: NSEvent.EventType, _ delta: CGFloat) throws -> NSEvent {
+        let location = canvas.convert(CGPoint(x: origin.x + delta, y: origin.y + delta), to: nil)
+        guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0,
+          windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        else { throw CocoaError(.fileReadUnknown) }
+        return event
+      }
+      canvas.mouseDown(with: try event(.leftMouseDown, 0))
+      canvas.mouseUp(with: try event(.leftMouseUp, 40))
+      let image = try canvas.flattened()
+      let pixel = NSBitmapImageRep(cgImage: image).colorAt(x: Int(origin.x), y: image.height - Int(origin.y + 20))
+      guard image.width == canvas.original.width, image.height == canvas.original.height,
+            let point = canvas.edits.last?.points.first, hypot(point.x-origin.x, point.y-origin.y) < 0.01,
+            (pixel?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.7
+      else { print("FAIL zoom drawing", scale, origin, pixel as Any); throw CocoaError(.fileReadUnknown) }
+      canvas.edits.removeAll()
+    }
+    print("PASS editor zoom coordinates and exported pixels")
+  }
+}
+
+@MainActor private func verifyPermissionCard(_ render: (NSWindow, String) throws -> Void) throws {
+  var granted = false
+  let card = PermissionCard(.screenRecording) { granted }
+  defer { card.close() }
+  card.present(dock: false)
+  let before = NSPasteboard.general.changeCount
+  let payload = card.tile.payload()
+  guard card.isVisible, card.checking, !card.canBecomeKey, card.collectionBehavior.contains(.canJoinAllSpaces),
+    payload.types == [.fileURL], payload.string(forType: .fileURL) == Bundle.main.bundleURL.absoluteString,
+    NSPasteboard.general.changeCount == before else { throw CocoaError(.fileReadUnknown) }
+  try render(card, "permission-card")
+  granted = true
+  RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+  guard !card.isVisible, !card.checking else { throw CocoaError(.fileReadUnknown) }
+  print("PASS permission card file URL and automatic dismissal")
 }

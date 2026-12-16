@@ -546,11 +546,16 @@ import ClipStageStore
             alert.messageText = L("已复制，请按 ⌘V")
             alert.addButton(withTitle: L("好"))
             if !Perm.accessibility.isGranted {
+              if defaults.bool(forKey: "pastePermissionHintShown") {
+                target?.activate()
+                return
+              }
+              defaults.set(true, forKey: "pastePermissionHintShown")
               alert.informativeText = L("授权辅助功能后可自动粘贴")
               alert.addButton(withTitle: L("去授权"))
             }
             if alert.runModal() == .alertSecondButtonReturn {
-              NSWorkspace.shared.open(Perm.accessibility.settingsURL)
+              PermissionCard.open(.accessibility)
             }
           }
         }

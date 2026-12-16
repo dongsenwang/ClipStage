@@ -105,7 +105,7 @@ import ClipStageStore
     NSApp.activate(ignoringOtherApps: true)
     makeKeyAndOrderFront(nil)
   }
-  package func recheck() { if isVisible && (page == 6 || page == 0) { refresh() } }
+  package func recheck() { if isVisible { endRecording(); refresh() } }
   func settingLine(_ symbol: String, _ title: String, _ control: NSView) -> NSView {
     let icon = NSImageView(
       image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
@@ -315,7 +315,7 @@ import ClipStageStore
     let granted = p.isGranted
     let b = Button(granted ? "已授权" : "去授权") {
       if !p.isGranted { p.promptIfPossible() }
-      NSWorkspace.shared.open(p.settingsURL)
+      PermissionCard.open(p)
     }
     if granted { badge(b) } else { b.primaryStyle() }
     return settingRow(

@@ -228,3 +228,8 @@
 "恢复默认" = "Reset";
 "请重新录制或恢复默认快捷键" = "Record another shortcut or reset to the default";
 "重置筛选" = "Reset Filters";
+"图像缩放" = "Image Zoom";
+"恢复到 100%" = "Reset to 100%";
+"拖动 ClipStage 到权限列表" = "Drag ClipStage to the permissions list";
+"将 ClipStage 拖到上方列表以允许录屏" = "Drag ClipStage to the list above for Screen Recording";
+"将 ClipStage 拖到上方列表以允许辅助功能" = "Drag ClipStage to the list above for Accessibility";
