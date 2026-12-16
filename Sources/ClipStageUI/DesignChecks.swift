@@ -1022,7 +1022,48 @@ extension MainPanel {
       }
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     }
+    guard let fileRow = current, fileRow.kind == "files", list.rows[2].kind != "files"
+    else { throw CocoaError(.fileReadUnknown) }
+    let previewAssets = try store.assets(for: fileRow.id)
+    let detached = FilePreview(frame: workspace.files.frame)
+    detached.display(fileRow, assets: previewAssets)
+    detached.step(1)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    guard detached.document == nil, detached.window == nil else { throw CocoaError(.fileReadUnknown) }
+    workspace.addSubview(detached)
+    try awaitPreview(detached, QLPreviewView.self)
+    detached.removeFromSuperview()
+    guard detached.document == nil, detached.window == nil else { throw CocoaError(.fileReadUnknown) }
+    detached.clear()
+
+    workspace.files.step(1)
+    try awaitPreview(workspace.files, QLPreviewView.self)
+    guard let mainQuick = workspace.files.document as? QLPreviewView,
+          mainQuick.window === self, mainQuick.previewItem?.previewItemURL == fixtures[1],
+          !mainQuick.shouldCloseWithWindow else { throw CocoaError(.fileReadUnknown) }
+    toggleMini()
+    guard let fileMini = mini, workspace.window == nil, workspace.files.document == nil,
+          mainQuick.window == nil, mainQuick.previewItem == nil else { throw CocoaError(.fileReadUnknown) }
+    for _ in 0..<2 {
+      fileMini.previous.run()
+      guard current?.kind != "files", fileMini.files.document == nil else {
+        throw CocoaError(.fileReadUnknown)
+      }
+      fileMini.next.run()
+      guard current?.id == fileRow.id, workspace.files.current == nil, workspace.files.document == nil
+      else { throw CocoaError(.fileReadUnknown) }
+      fileMini.files.step(1)
+      try awaitPreview(fileMini.files, QLPreviewView.self)
+    }
+    toggleMini()
+    guard mini == nil, fileMini.files.document == nil, workspace.window === self,
+          current?.id == fileRow.id else { throw CocoaError(.fileReadUnknown) }
     try awaitPreview(workspace.files, PDFView.self)
+    list.select(2)
+    guard workspace.files.document == nil else { throw CocoaError(.fileReadUnknown) }
+    list.select(3)
+    try awaitPreview(workspace.files, PDFView.self)
+    print("PASS Quick Look lifecycle across detached views and repeated mini history navigation")
     guard (workspace.files.document as? PDFView)?.document?.string?.contains("Design brief") == true
     else { throw CocoaError(.fileReadUnknown) }
     try render(self, "files")

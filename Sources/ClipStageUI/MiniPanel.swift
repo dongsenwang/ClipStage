@@ -187,6 +187,7 @@ extension MainPanel {
       list.select(list.table.selectedRow)
       workspace.update()
       makeFirstResponder(nil)
+      workspace.files.clear()
       workspace.removeFromSuperview()
       size = .init(width: 284, height: 196)
       minSize = size
@@ -207,6 +208,7 @@ extension MainPanel {
     if mini == nil, let root = contentView {
       workspace.frame = root.bounds
       root.addSubview(workspace)
+      workspace.update()
     }
     updateLevel()
     if let mini, isVisible { mini.syncClipboard() }

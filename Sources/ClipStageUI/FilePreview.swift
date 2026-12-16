@@ -38,13 +38,32 @@ import QuickLookUI
   private var documentRect: CGRect {
     NSRect(x: 0, y: 36, width: bounds.width, height: max(0, bounds.height - 36))
   }
-  func clear() {
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if let window, newWindow !== window { releaseDocument() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil, current != nil, document == nil { step(0) }
+  }
+
+  private func releaseDocument() {
     revision = UUID()
     pending?.cancel()
     pending = nil
-    (document as? QLPreviewView)?.close()
-    document?.removeFromSuperview()
+    guard let view = document else { return }
+    // Relinquish ownership before Quick Look teardown can call back into the view tree.
     document = nil
+    if let quick = view as? QLPreviewView, let window, quick.window === window {
+      quick.previewItem = nil
+      quick.close()
+    }
+    view.removeFromSuperview()
+  }
+
+  func clear() {
+    releaseDocument()
     name.stringValue = ""
     name.toolTip = nil
     urls = []
@@ -88,6 +107,7 @@ import QuickLookUI
     name.toolTip = url.path
     previous.isEnabled = index > 0
     next.isEnabled = index + 1 < files.count
+    guard window != nil else { return }
     let ticket = revision
     pending = Task { [weak self] in
       // Avoid touching every file when moving quickly through history with the keyboard.
@@ -95,7 +115,8 @@ import QuickLookUI
       let readable = await Task.detached(priority: .userInitiated) {
         FileManager.default.isReadableFile(atPath: url.path)
       }.value
-      guard !Task.isCancelled, let self, revision == ticket else { return }
+      guard !Task.isCancelled, let self, revision == ticket, window != nil else { return }
+      pending = nil
       guard readable else {
         message.isHidden = false
         return
@@ -109,7 +130,7 @@ import QuickLookUI
         view = reader
       } else if let quick = QLPreviewView(frame: documentRect, style: .normal) {
         quick.autostarts = false
-        quick.previewItem = url as NSURL
+        quick.shouldCloseWithWindow = false
         view = quick
       } else {
         message.isHidden = false
@@ -117,6 +138,7 @@ import QuickLookUI
       }
       document = view
       addSubview(view)
+      (view as? QLPreviewView)?.previewItem = url as NSURL
       needsLayout = true
     }
   }

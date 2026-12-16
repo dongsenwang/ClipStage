@@ -437,8 +437,11 @@ final class PreviewText: NSTextView {
     compare.toolTip = (first?.title ?? L("选择对比项")) + "  ⌘⇧C"
     compare.isEnabled = !empty && first?.id != row?.id
     if row?.kind != "image" || imagePreviewKey == nil { scroll.isHidden = true }
-    files.isHidden = row?.kind != "files"
-    if files.isHidden { files.clear() }
+    let showsFiles = panel.mini == nil && window != nil
+    if showsFiles {
+      files.isHidden = row?.kind != "files"
+      if files.isHidden { files.clear() }
+    }
     if row?.kind != "image" { clearImagePreview() }
     let filtered = !panel.search.stringValue.isEmpty || panel.filters.selectedSegment != 0
     resetFilters.isHidden = !filtered || !panel.list.rows.isEmpty
@@ -473,7 +476,9 @@ final class PreviewText: NSTextView {
     let value = row.text ?? row.title
     if row.kind == "files" {
       text.string = ""
-      files.display(row, assets: (try? panel.store.assets(for: row.id)) ?? [])
+      if showsFiles {
+        files.display(row, assets: (try? panel.store.assets(for: row.id)) ?? [])
+      }
     } else if row.kind == "image" {
       showImagePreview(row)
       count.stringValue = row.title
