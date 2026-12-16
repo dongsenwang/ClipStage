@@ -22,22 +22,21 @@ import AppKit
             return board.writeObjects(urls)
                 && board.setString("", forType: PasteboardPoller.marker)
         }
+        let pngItems = Set(assets.compactMap { key, _ in
+            let (index, type) = split(key)
+            return type == .png ? index : nil
+        })
         var groups = [Int: NSPasteboardItem]()
         for (key, data) in assets {
             let (index, type) = split(key)
-            guard PasteboardPoller.formats.contains(type) else { continue }
+            guard PasteboardPoller.formats.contains(type),
+                  type != .tiff || !pngItems.contains(index) else { continue }
             let item = groups[index] ?? NSPasteboardItem()
             guard item.setData(data, forType: type) else { return false }
             groups[index] = item
         }
         let objects = groups.keys.sorted().compactMap { groups[$0] }
         guard let first = objects.first, first.setString("", forType: PasteboardPoller.marker) else { return false }
-        for item in objects {
-            if let png = item.data(forType: .png), item.data(forType: .tiff) == nil,
-               let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation {
-                item.setData(tiff, forType: .tiff)
-            }
-        }
         board.clearContents()
         return board.writeObjects(objects)
     }

@@ -278,11 +278,11 @@ import ClipStageStore
     && board.types?.contains(PasteboardPoller.marker) == true,
     "原生文件 URL 规范化并保留完整路径列表，无额外标记条目")
   check(board.changeCount == fileChange + 1, "标记文件批次只增加一次 changeCount")
-  check(PasteboardWriter.write(picture.assets, to: board)
-    && board.data(forType: .png) == imageBytes && board.data(forType: .tiff) != nil
+  check(PasteboardWriter.write(picture.assets + [("public.tiff", Data([1]))], to: board)
+    && board.data(forType: .png) == imageBytes
     && board.pasteboardItems?.count == 1
-    && Set(board.pasteboardItems?.first?.types ?? []) == [.png, .tiff, PasteboardPoller.marker],
-    "单图仅提供 PNG、TIFF 与内部标记")
+    && Set(board.pasteboardItems?.first?.types ?? []) == [.png, PasteboardPoller.marker],
+    "单图丢弃冗余 TIFF，仅提供 PNG 与内部标记")
   guard let secondImage = image.cropping(to: CGRect(x: 0, y: 0, width: 512, height: 128)) else {
     throw CocoaError(.fileReadUnknown)
   }
@@ -293,7 +293,7 @@ import ClipStageStore
   let automatic = try PasteboardWriter.batch([picture.assets, Array(withNote), text, secondPicture.assets], automatic: true)
   func writesImage(_ assets: PasteboardWriter.Assets, expected: Data) -> Bool {
     PasteboardWriter.write(assets, to: board) && board.data(forType: .png) == expected
-      && Set(board.pasteboardItems?.first?.types ?? []) == [.png, .tiff, PasteboardPoller.marker]
+      && Set(board.pasteboardItems?.first?.types ?? []) == [.png, PasteboardPoller.marker]
   }
   check(automatic.count == 4
     && writesImage(automatic[0], expected: imageBytes)
@@ -304,7 +304,7 @@ import ClipStageStore
     "自动粘贴按选区顺序发送内存图片、原生文件和文字")
   let autoImages = try PasteboardWriter.batch([secondPicture.assets, picture.assets], automatic: true)
   check(autoImages.count == 2 && writesImage(autoImages[0], expected: secondPicture.assets[0].1)
-    && writesImage(autoImages[1], expected: imageBytes), "自动粘贴多图逐条写入 PNG 和 TIFF")
+    && writesImage(autoImages[1], expected: imageBytes), "自动粘贴多图逐条写入 PNG")
   let allFiles = try PasteboardWriter.batch([Array(withNote), [rawFiles[1]]], automatic: true)
   check(allFiles.count == 1 && PasteboardWriter.write(allFiles[0], to: board)
     && (board.propertyList(forType: legacy) as? [String]) == nativePaths, "自动粘贴纯文件保留原生批次")

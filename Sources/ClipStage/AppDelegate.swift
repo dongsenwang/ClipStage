@@ -114,6 +114,21 @@ import ScreenCaptureKit
     var limit = 20
     var days = 3
     private var history: MainPanel?
+    private var lastExternalApp: NSRunningApplication?
+    private var currentFrontmostApp: () -> NSRunningApplication? = Paster.captureTarget
+
+    private func rememberExternalApp(_ app: NSRunningApplication?) {
+        guard let app, app.processIdentifier != NSRunningApplication.current.processIdentifier,
+              !app.isTerminated else { return }
+        lastExternalApp = app
+    }
+
+    private func resolvePasteTarget() -> NSRunningApplication? {
+        rememberExternalApp(currentFrontmostApp())
+        guard let lastExternalApp, !lastExternalApp.isTerminated else { return nil }
+        return lastExternalApp
+    }
+
     var panel: MainPanel {
         if let history { return history }
         let panel = MainPanel(store: store, poller: poller, defaults: defaults)
@@ -127,6 +142,7 @@ import ScreenCaptureKit
         panel.settings = { [weak self] in self?.settings.show() }
         panel.maintain = { [weak self] in self?.retainHistory() }
         panel.prepare = { [weak self] in self?.retainHistory(clean: false) }
+        panel.pasteTargetProvider = { [weak self] in self?.resolvePasteTarget() }
         history = panel
         return panel
     }
@@ -138,6 +154,7 @@ import ScreenCaptureKit
         preferences?.recheck()
     }
     @objc func recheckClipboard(_ note: Notification) {
+        rememberExternalApp(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
         if poller.accessDenied { poller.restart() }
     }
     var settings: SettingsWindow {
@@ -145,8 +162,7 @@ import ScreenCaptureKit
         let settings = SettingsWindow(store: store, defaults: defaults, shortcuts: shortcuts)
         settings.useBoard(board)
         settings.openHistory = { [weak self] in
-            guard let panel = self?.panel else { return }
-            if panel.isVisible { panel.makeKeyAndOrderFront(nil) } else { panel.toggle() }
+            self?.panel.showFromSettings()
         }
         settings.didChooseLanguage = { [weak self] in self?.refreshLanguage() }
         settings.increasedLimit = { [weak self] in self?.configure(refill: true) }
@@ -442,6 +458,24 @@ import ScreenCaptureKit
         if CommandLine.arguments.contains("--render") {
             try capture.verifyOverlay(render)
             try panel.exerciseDesign(render)
+            guard let external = NSWorkspace.shared.runningApplications.first(where: {
+                $0.processIdentifier != NSRunningApplication.current.processIdentifier && !$0.isTerminated
+                    && $0.activationPolicy == .regular
+            }) ?? NSWorkspace.shared.runningApplications.first(where: {
+                $0.processIdentifier != NSRunningApplication.current.processIdentifier && !$0.isTerminated
+            }) else { throw CocoaError(.fileReadUnknown) }
+            recheckClipboard(Notification(name: NSWorkspace.didActivateApplicationNotification,
+                userInfo: [NSWorkspace.applicationUserInfoKey: external]))
+            let savedFrontmost = currentFrontmostApp
+            currentFrontmostApp = { .current }
+            let menuAction = NSMenuItem()
+            menuAction.tag = 0
+            try panel.exerciseClipboardMatrix(expectedTarget: external, openers: [
+                { self.perform(0) },
+                { self.command(menuAction) },
+                { self.settings.show(0); self.settings.historyButton.performClick(nil) },
+            ])
+            currentFrontmostApp = savedFrontmost
             try stages.verifyPair(render)
             stages.closeAll()
         }
@@ -540,6 +574,7 @@ import ScreenCaptureKit
         HotKeyCenter.shared.install()
         shortcuts.bind()
         poller.start()
+        rememberExternalApp(currentFrontmostApp())
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(recheckClipboard(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -637,7 +672,7 @@ import ScreenCaptureKit
         if NSApp.currentEvent?.type == .rightMouseUp, let button = item.button {
             menu.popUp(positioning: nil, at: .zero, in: button)
         } else {
-            panel.toggle()
+            perform(0)
         }
     }
     @objc func command(_ sender: NSMenuItem) { perform(sender.tag) }

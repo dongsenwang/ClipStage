@@ -122,13 +122,15 @@ extension MainPanel {
     let floatFrame = workspace.float.frame
     try clickTestRow(1, movement: 3)
     guard !workspace.paste.isHidden, isVisible, current?.id == expected.id,
-          poller.board.changeCount == generation
+          poller.board.changeCount != generation, poller.board.string(forType: .string) == expected.text
     else { print("FAIL confirmation click"); throw CocoaError(.fileReadUnknown) }
 
     mode(.doubleClick)
+    let beforeDoubleClick = poller.board.changeCount
     try clickTestRow(1)
     guard workspace.paste.isHidden, workspace.float.frame == floatFrame,
-          isVisible, current?.id == expected.id, poller.board.changeCount == generation
+          isVisible, current?.id == expected.id, poller.board.changeCount != beforeDoubleClick,
+          poller.board.string(forType: .string) == expected.text
     else { print("FAIL double-click mode layout or single click"); throw CocoaError(.fileReadUnknown) }
     try clickTestRow(1, count: 2)
     guard !isVisible, poller.board.string(forType: .string) == expected.text
@@ -179,6 +181,124 @@ extension MainPanel {
     else { print("FAIL auto batch release"); throw CocoaError(.fileReadUnknown) }
     toggle()
     print("PASS paste trigger modes, footer layout, legacy preference, modifier release, escape and drag isolation")
+  }
+
+  package func exerciseClipboardMatrix(expectedTarget: NSRunningApplication, openers: [() -> Void]) throws {
+    let board = poller.board
+    guard board.name != .general, openers.count == 3 else { throw CocoaError(.fileWriteNoPermission) }
+    let saved = defaults.object(forKey: PasteTriggerMode.key)
+    defer { close(); defaults.set(saved, forKey: PasteTriggerMode.key); refreshPasteTrigger() }
+    if isVisible { close() }
+    let phrase = "clipboard matrix text"
+    let text = try ClipPayload(kind: "text", text: phrase, assets: [("public.utf8-plain-text", Data(phrase.utf8))])
+      .save(store, source: nil)
+    guard let cg = CGContext(data: nil, width: 12, height: 12, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+    else { throw CocoaError(.fileReadUnknown) }
+    let image = try ClipPayload.image(cg).save(store, source: nil)
+    let urls = ["matrix-a", "matrix-b"].map { URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent($0) }
+    let files = try urls.map { url in
+      try ClipPayload(kind: "files", text: url.path, assets: [("public.file-url", Data(url.absoluteString.utf8))])
+        .save(store, source: nil)
+    }
+    let combinations = [[text], [image], files, [image, text, files[0]]]
+    let originalHistory = try store.activeClips(limit: 100)
+
+    func keys(_ type: NSEvent.EventType, _ code: UInt16) throws -> NSEvent {
+      guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: windowNumber, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
+      else { throw CocoaError(.fileReadUnknown) }
+      return event
+    }
+
+    for mode in PasteTriggerMode.allCases {
+      defaults.set(mode.rawValue, forKey: PasteTriggerMode.key)
+      refreshPasteTrigger()
+      for (entry, open) in openers.enumerated() {
+        for (kind, combo) in combinations.enumerated() {
+          let label = "\(mode.rawValue) entry \(entry) selection \(kind)"
+          guard PasteboardWriter.copyRecognitionResult("matrix sentinel", to: board)
+          else { throw CocoaError(.fileWriteUnknown) }
+          let openingChange = board.changeCount
+          open()
+          guard isVisible, targetApp?.processIdentifier == expectedTarget.processIdentifier,
+                board.changeCount == openingChange
+          else { print("FAIL matrix open", label); throw CocoaError(.fileReadUnknown) }
+          search.stringValue = "no-matrix-result"
+          filter()
+          search.stringValue = ""
+          filter()
+          guard board.changeCount == openingChange else {
+            print("FAIL matrix search", label); throw CocoaError(.fileReadUnknown)
+          }
+          let ids = Set(combo.map(\.id))
+          let indices = list.rows.indices.filter { ids.contains(list.rows[$0].id) }
+          guard let first = indices.first, indices.count == combo.count else { throw CocoaError(.fileReadUnknown) }
+          if indices.count == 1 {
+            list.table.scrollRowToVisible(first)
+            try clickTestRow(first)
+          } else {
+            list.select(first)
+            for index in indices.dropFirst() {
+              let table = list.table
+              table.scrollRowToVisible(index)
+              contentView?.layoutSubtreeIfNeeded()
+              table.layoutSubtreeIfNeeded()
+              let row = table.rect(ofRow: index)
+              let point = NSPoint(x: row.midX, y: row.midY)
+              guard table.visibleRect.contains(point), let click = NSEvent.mouseEvent(with: .leftMouseDown,
+                location: table.convert(point, to: nil), modifierFlags: .command, timestamp: 0,
+                windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+              else { print("FAIL matrix row visibility", label); throw CocoaError(.fileReadUnknown) }
+              sendEvent(click)
+            }
+            if mode == .auto {
+              try waitForDesignState("matrix modifier selection " + label) {
+                firstResponder === list.table && modifierPasteSelection == indices.map { list.rows[$0].id }
+                  && NSEvent.pressedMouseButtons == 0
+              }
+              sendEvent(try keys(.flagsChanged, 55))
+            }
+          }
+          guard board.changeCount != openingChange, board.types?.contains(PasteboardPoller.marker) == true,
+                isVisible == (mode != .auto)
+          else { print("FAIL matrix selection", label); throw CocoaError(.fileReadUnknown) }
+          switch kind {
+          case 0:
+            guard board.string(forType: .string) == phrase else { throw CocoaError(.fileReadUnknown) }
+          case 1:
+            guard Set(board.pasteboardItems?.first?.types ?? []) == [.png, PasteboardPoller.marker]
+            else { throw CocoaError(.fileReadUnknown) }
+          case 2:
+            let expected = urls.map(\.absoluteString).sorted()
+            let actual = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) }.sorted()
+            guard actual == expected else { throw CocoaError(.fileReadUnknown) }
+          default:
+            let items = board.pasteboardItems ?? []
+            guard items.contains(where: { $0.data(forType: .png) != nil }),
+                  items.contains(where: { $0.string(forType: .string) == phrase }),
+                  items.contains(where: { $0.string(forType: .fileURL) == urls[0].absoluteString })
+            else { throw CocoaError(.fileReadUnknown) }
+          }
+          poller.poll(source: "test")
+          guard try store.activeClips(limit: 100) == originalHistory else { throw CocoaError(.fileReadUnknown) }
+          if isVisible { close() }
+        }
+      }
+    }
+
+    defaults.set(PasteTriggerMode.confirm.rawValue, forKey: PasteTriggerMode.key)
+    openers[0]()
+    let rows = list.rows
+    guard let previous = rows.firstIndex(where: { $0.id == text.id }), previous > 0
+    else { throw CocoaError(.fileReadUnknown) }
+    list.select(previous - 1)
+    focusHistoryList()
+    sendEvent(try keys(.keyDown, 125))
+    guard current?.id == text.id, board.string(forType: .string) == phrase
+    else { print("FAIL arrow clipboard sync"); throw CocoaError(.fileReadUnknown) }
+    print("PASS clipboard matrix: 3 trigger modes × 3 entry routes × 4 selections, plus arrow sync")
   }
 
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
@@ -646,9 +766,10 @@ extension MainPanel {
     guard !quickLookActive, isVisible, workspace.first?.id == list.rows[0].id, firstResponder === table
     else { print("FAIL preview escape"); throw CocoaError(.fileReadUnknown) }
     workspace.first = nil
+    let beforePreviewReturn = poller.board.changeCount
     try historyKey(49, [])
     try historyKey(36, [])
-    guard isVisible, !quickLookActive, poller.board.changeCount == multiGeneration else { throw CocoaError(.fileReadUnknown) }
+    guard isVisible, !quickLookActive, poller.board.changeCount == beforePreviewReturn else { throw CocoaError(.fileReadUnknown) }
     try historyKey(49, [])
     try historyKey(49, [])
     guard !quickLookActive else { throw CocoaError(.fileReadUnknown) }
@@ -696,8 +817,9 @@ extension MainPanel {
     try historyKey(0, .command)
     guard field.selectedRange.length == 9, table.numberOfSelectedRows == 1 else { print("FAIL search select"); throw CocoaError(.fileReadUnknown) }
     field.string = ""
+    let beforeSearchShortcut = poller.board.changeCount
     try historyKey(19, .command)
-    guard isVisible, poller.board.changeCount == multiGeneration else { throw CocoaError(.fileReadUnknown) }
+    guard isVisible, poller.board.changeCount == beforeSearchShortcut else { throw CocoaError(.fileReadUnknown) }
     filter()
     let second = list.rows[1].text
     makeFirstResponder(table)

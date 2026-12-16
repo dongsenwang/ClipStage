@@ -19,7 +19,8 @@ import ClipStageStore
   package var pair: (ClipRow, ClipRow) -> Void = { _, _ in }
   lazy var workspace = Workspace(self)
   var records = Button("记录", {})
-  var targetApp: NSRunningApplication?
+  package private(set) var targetApp: NSRunningApplication?
+  package var pasteTargetProvider: () -> NSRunningApplication? = Paster.captureTarget
   private var openingTime: TimeInterval?
   private var openingID = UUID()
   var busy = false
@@ -171,8 +172,9 @@ import ClipStageStore
   // AppKit also changes selection during search, reload and keyboard navigation.
   // Only a click on a real row may commit a paste.
   @objc private func clickHistory(_ table: NSTableView) {
-    guard canAutomaticallyPaste else { return }
-    commitClick(table)
+    guard list.table.committedClickRow != nil else { return }
+    if canAutomaticallyPaste { commitClick(table) }
+    else { syncExplicitSelection() }
   }
   @objc private func doubleClickHistory(_ table: NSTableView) {
     commitClick(table)
@@ -189,14 +191,33 @@ import ClipStageStore
     let rows = selectedHistory
     guard !rows.isEmpty else { return }
     do {
-      let steps = try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) })
-      let assets = steps.count > 1 ? PasteboardWriter.combined(steps) : steps[0]
-      guard PasteboardWriter.write(assets, to: poller.board) else {
-        throw CocoaError(.fileWriteUnknown)
-      }
+      try writeSelection(rows)
       close()
       toast.show(L("已复制"), near: self)
     } catch { report(error) }
+  }
+  private func writeSelection(_ rows: [ClipRow]) throws {
+    let steps = try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) })
+    let assets = steps.count > 1 ? PasteboardWriter.combined(steps) : steps[0]
+    guard PasteboardWriter.write(assets, to: poller.board) else { throw CocoaError(.fileWriteUnknown) }
+  }
+
+  private func syncExplicitSelection() {
+    guard pasteTrigger != .auto, mini == nil, isVisible, attachedSheet == nil,
+          NSApp.modalWindow == nil, !busy, !list.table.exporting else { return }
+    let selected = selectedHistory
+    guard !selected.isEmpty else { return }
+    do { try writeSelection(selected) } catch { report(error) }
+  }
+
+  package func showFromSettings() {
+    if isVisible {
+      targetApp = pasteTargetProvider()
+      makeKeyAndOrderFront(nil)
+      workspace.update()
+    } else {
+      toggle()
+    }
   }
   package func compareFromStage(_ row: ClipRow) {
     if mini != nil { toggleMini() }
@@ -213,12 +234,12 @@ import ClipStageStore
       if attachedSheet == nil { close() }
       return
     }
-    targetApp = Paster.captureTarget()
+    targetApp = pasteTargetProvider()
     workspace.first = nil
     poller.isPanelOpen = true
     search.stringValue = ""
     filters.selectedSegment = 0
-    poller.poll(source: targetApp?.bundleIdentifier)
+    poller.poll(source: Paster.captureTarget()?.bundleIdentifier)
     prepare()
     reload()
     place(self)
@@ -369,9 +390,12 @@ import ClipStageStore
       if list.table.visibleRect.contains(point), list.table.row(at: point) >= 0 {
         let selectionBefore = list.table.selectedRowIndexes
         list.table.mouseDown(with: event)
-        if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2,
-           list.table.selectedRowIndexes != selectionBefore {
-          modifierPasteSelection = selectedHistory.map(\.id)
+        if list.table.selectedRowIndexes != selectionBefore {
+          if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2 {
+            modifierPasteSelection = selectedHistory.map(\.id)
+          } else {
+            syncExplicitSelection()
+          }
         }
         return
       }
@@ -428,7 +452,9 @@ import ClipStageStore
           return
         }
         if modifiers == .shift && [125, 126].contains(event.keyCode) {
+          let before = list.table.selectedRowIndexes
           list.table.extendSelection(by: event.keyCode == 125 ? 1 : -1)
+          if list.table.selectedRowIndexes != before { syncExplicitSelection() }
           return
         }
       }
@@ -495,7 +521,9 @@ import ClipStageStore
         if !event.isARepeat { toggleQuickLook() }
         return
       case 125, 126:
+        let before = list.table.selectedRowIndexes
         list.select(list.table.selectedRow + (event.keyCode == 125 ? 1 : -1))
+        if list.table.selectedRowIndexes != before { syncExplicitSelection() }
         return
       case 36, 76:
         if event.modifierFlags.contains(.option) {
@@ -523,7 +551,11 @@ import ClipStageStore
       default: break
       }
     }
+    let shiftSelect = event.type == .leftMouseDown && event.modifierFlags.contains(.shift)
+      && mini == nil && list.table.visibleRect.contains(list.table.convert(event.locationInWindow, from: nil))
+    let before = list.table.selectedRowIndexes
     super.sendEvent(event)
+    if shiftSelect && list.table.selectedRowIndexes != before { syncExplicitSelection() }
   }
   var current: ClipRow? {
     list.selected
