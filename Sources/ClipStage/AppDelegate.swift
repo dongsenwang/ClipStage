@@ -371,6 +371,7 @@ import ScreenCaptureKit
         }
         try key(35,[.command,.option])
         guard try store.activeClips(limit:20).first?.pinned == false else {throw CocoaError(.fileReadUnknown)}
+        panel.focusHistoryList()
         try key(35, .command)
         guard try store.activeClips(limit: 20).first?.pinned == true else { throw CocoaError(.fileReadUnknown) }
         try key(51, .command)

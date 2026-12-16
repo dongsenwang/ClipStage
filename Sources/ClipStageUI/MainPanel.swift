@@ -277,6 +277,13 @@ import ClipStageStore
       self?.filter()
     }
   }
+  package func focusHistoryList() { makeFirstResponder(list.table) }
+  func resetFilters() {
+    search.stringValue = ""
+    filters.selectedSegment = 0
+    filter()
+    makeFirstResponder(list.table)
+  }
   @objc func filter() {
     closeQuickLook(focus: false)
     pendingSearch?.cancel()
@@ -328,12 +335,16 @@ import ClipStageStore
             ?? event.charactersIgnoringModifiers.flatMap({ $0.count == 1 ? Int($0) : nil }),
           (1...9).contains(number) {
           guard !event.isARepeat, list.rows.indices.contains(number - 1) else { return }
+          closeQuickLook()
           list.select(number - 1)
           paste()
           return
         }
         if modifiers == .shift && [36, 76].contains(event.keyCode) {
-          if !event.isARepeat { pasteSelection(plain: true) }
+          if !event.isARepeat {
+            closeQuickLook()
+            pasteSelection(plain: true)
+          }
           return
         }
         if modifiers == .command && event.keyCode == 0 {
@@ -377,11 +388,14 @@ import ClipStageStore
         case 46:
           toggleMini()
           return
-        case 35:
-          pin()
-          return
-        case 51:
-          demote()
+        case 35, 51:
+          guard firstResponder === list.table, attachedSheet == nil else {
+            super.sendEvent(event)
+            return
+          }
+          if !event.isARepeat {
+            if event.keyCode == 35 { pin() } else { demote() }
+          }
           return
         case 40:
           clear()
@@ -409,6 +423,7 @@ import ClipStageStore
         return
       case 36, 76:
         if event.modifierFlags.contains(.option) {
+          closeQuickLook()
           openStage()
         } else if workspace.first != nil && list.table.numberOfSelectedRows < 2 {
           workspace.choose()

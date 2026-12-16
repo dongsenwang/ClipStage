@@ -57,6 +57,7 @@ final class PreviewText: NSTextView {
   let hint = caption("", 14, .medium)
   let subhint = caption("", 12)
   let mark = NSImageView()
+  lazy var resetFilters = Button("重置筛选") { [weak self] in self?.panel.resetFilters() }
   let destination = caption("", 12)
   lazy var swap = tool("arrow.left.arrow.right", "交换 A 和 B") { [weak self] in self?.exchange() }
   func exchange() {
@@ -185,7 +186,7 @@ final class PreviewText: NSTextView {
     for item in [compare, float, paste] { item.controlSize = .regular }
     for v: NSView in [
       owner.filters, owner.list, type, info, viewer, pin, copy, trash, scroll, photo, files, mark,
-      hint, subhint, count, top, bottom,
+      hint, subhint, resetFilters, count, top, bottom,
     ] { addSubview(v) }
     top.translatesAutoresizingMaskIntoConstraints = false
     bottom.translatesAutoresizingMaskIntoConstraints = false
@@ -238,6 +239,7 @@ final class PreviewText: NSTextView {
     put(photo, x, 120, area, h - 208)
     put(files, x, 120, area, h - 208)
     put(count, x, h - 79, area, 18)
+    put(resetFilters, d + (w - d) / 2 - 70, h / 2 + 54, 140, 30)
     put(mark, d + (w - d) / 2 - 24, h / 2 - 64, 48, 48)
     for (index, field) in [hint, subhint].enumerated() {
       field.alignment = .center
@@ -289,7 +291,7 @@ final class PreviewText: NSTextView {
     paste.setAccessibilityLabel(paste.title)
     let empty = row == nil
     for item in [pin, trash, copy, compare, float, paste] { item.isEnabled = !empty }
-    for item in [type, info, pin, trash, copy, count] { item.isHidden = empty }
+    for item in [type, info, viewer, pin, trash, copy, count] { item.isHidden = empty }
     for item in [hint, subhint, mark] { item.isHidden = !empty }
     cancel.isHidden = first == nil
     swap.isHidden = first == nil || first?.id == row?.id
@@ -303,8 +305,10 @@ final class PreviewText: NSTextView {
     if files.isHidden { files.clear() }
     photo.isHidden = true
     photo.image = nil
-    hint.stringValue = L(panel.rows.isEmpty ? "剪贴板历史为空" : "没有匹配的内容")
-    subhint.stringValue = L(panel.rows.isEmpty ? "复制文本、图片或文件，或点击上方截图" : "更换关键词或筛选类型")
+    let filtered = !panel.search.stringValue.isEmpty || panel.filters.selectedSegment != 0
+    resetFilters.isHidden = !filtered || !panel.list.rows.isEmpty
+    hint.stringValue = L(panel.rows.isEmpty && !filtered ? "剪贴板历史为空" : "没有匹配的内容")
+    subhint.stringValue = L(panel.rows.isEmpty && !filtered ? "复制文本、图片或文件，或点击上方截图" : "更换关键词或筛选类型")
     if panel.poller.pausedByUser {
       hint.stringValue = L("暂停采集")
       subhint.stringValue = L("在设置的采集页恢复")

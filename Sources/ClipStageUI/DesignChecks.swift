@@ -233,6 +233,7 @@ extension MainPanel {
     editor.orderFrontRegardless()
     try render(editor, "editor")
     try editor.verifyMarkupToolbar(render)
+    try editor.verifyEditorKeys()
     guard SettingsWindow.keyLabel(49, " ") == "Space", SettingsWindow.keyLabel(122, nil) == "F1",
       SettingsWindow.keyLabel(123, nil) == "←"
     else { throw CocoaError(.fileReadUnknown) }
@@ -444,7 +445,7 @@ extension MainPanel {
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     defaults.set(savedClick, forKey: "singleClickPaste")
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-      let chars = [0: "a", 19: "é", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
+      let chars = [0: "a", 19: "é", 35: "p", 51: "\u{7f}", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
@@ -489,6 +490,17 @@ extension MainPanel {
     toggle()
     list.select(0)
     makeFirstResponder(table)
+    let priorStage = stage
+    var stagedAfterDismissal = false
+    stage = { [weak self] _ in stagedAfterDismissal = self?.quickLookActive == false }
+    try historyKey(49, [])
+    guard quickLookActive else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(36, .option)
+    stage = priorStage
+    guard stagedAfterDismissal else { throw CocoaError(.fileReadUnknown) }
+    if !isVisible { toggle() }
+    list.select(0)
+    makeFirstResponder(table)
     print("PASS space preview focus, selection, escape, return and cleanup")
     try historyKey(125, .shift)
     try historyKey(125, .shift)
@@ -502,6 +514,11 @@ extension MainPanel {
     list.select(0)
     makeFirstResponder(search)
     guard let field = search.currentEditor() else { throw CocoaError(.fileReadUnknown) }
+    let originalRows = try store.activeClips(limit: limit)
+    field.string = "search"
+    try historyKey(35, .command)
+    try historyKey(51, .command)
+    guard try store.activeClips(limit: limit) == originalRows else { throw CocoaError(.fileReadUnknown) }
     field.string = "ClipStage"
     field.selectedRange = NSRange(location: 0, length: 0)
     try historyKey(0, .command)
@@ -509,17 +526,22 @@ extension MainPanel {
     field.string = ""
     try historyKey(19, .command)
     guard isVisible, poller.board.changeCount == multiGeneration else { throw CocoaError(.fileReadUnknown) }
+    filter()
     let second = list.rows[1].text
     makeFirstResponder(table)
+    try historyKey(49, [])
+    guard quickLookActive else { throw CocoaError(.fileReadUnknown) }
     try historyKey(19, .command)
-    guard !isVisible, poller.board.string(forType: .string) == second else { throw CocoaError(.fileReadUnknown) }
+    guard !quickLookActive, !isVisible, poller.board.string(forType: .string) == second else { throw CocoaError(.fileReadUnknown) }
     toggle()
     makeFirstResponder(table)
     let indices = IndexSet(list.rows.indices.filter { list.rows[$0].kind == "text" }.prefix(2))
     table.selectRowIndexes(indices, byExtendingSelection: false)
     let joined = indices.compactMap { list.rows[$0].text }.joined(separator: "\n")
+    try historyKey(49, [])
+    guard quickLookActive else { throw CocoaError(.fileReadUnknown) }
     try historyKey(36, .shift)
-    guard indices.count == 2, !isVisible, poller.board.string(forType: .string) == joined,
+    guard !quickLookActive, indices.count == 2, !isVisible, poller.board.string(forType: .string) == joined,
       poller.board.types?.contains(PasteboardPoller.marker) == true else { throw CocoaError(.fileReadUnknown) }
     toggle()
     search.stringValue = "no-such-result"
@@ -678,9 +700,12 @@ extension MainPanel {
     search.stringValue = "no-such-result"
     filter()
     try render(self, "no-match")
-    guard list.selected == nil else { throw CocoaError(.fileReadUnknown) }
-    search.stringValue = ""
-    filter()
+    guard list.selected == nil, !workspace.resetFilters.isHidden else { throw CocoaError(.fileReadUnknown) }
+    filters.selectedSegment = 2
+    workspace.resetFilters.performClick(nil)
+    guard search.stringValue.isEmpty, filters.selectedSegment == 0, workspace.resetFilters.isHidden,
+          list.selected != nil, firstResponder === table else { print("FAIL reset filters"); throw CocoaError(.fileReadUnknown) }
+    print("PASS quick look modified actions, search editing isolation and reset filters")
     workspace.choose()
     let original = workspace.first?.id
     workspace.exchange()
@@ -715,7 +740,7 @@ extension CaptureEditor {
       let buttons = segments.flatMap { $0.arrangedSubviews }.filter { !$0.isHidden }
       let frames = buttons.map { $0.convert($0.alignmentRect(forFrame: $0.bounds), to: root) }
       guard longButton.accessibilityLabel() == L("滚动长图"), longButton.toolTip != nil,
-            tools.allSatisfy({ $0.accessibilityLabel() == L($0.languageKey) && $0.toolTip == L($0.languageKey) }),
+            tools.allSatisfy({ $0.accessibilityLabel() == L($0.languageKey) && $0.toolTip == L($0.languageKey) + "  " + String(tools.firstIndex(of: $0)! + 1) }),
             segments.last?.arrangedSubviews.last?.accessibilityLabel() == L("完成"),
             overflow.accessibilityLabel() == L("更多操作"), overflow.toolTip == L("更多操作"),
             segments.allSatisfy({ $0.spacing == 3 }),
@@ -799,5 +824,36 @@ extension SettingsWindow {
     show(0)
     guard conflictIndex == nil, shortcutIssue == nil else { throw CocoaError(.fileReadUnknown) }
     print("PASS shortcut conflict categories, cleanup and accessibility")
+  }
+}
+
+extension CaptureEditor {
+  func verifyEditorKeys() throws {
+    func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+      guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: windowNumber, context: nil, characters: chars,
+        charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
+      else { throw CocoaError(.fileReadUnknown) }
+      return event
+    }
+    for (i, code) in [18,19,20,21,23,22,26,28,25].enumerated() {
+      sendEvent(try key(UInt16(code), String(i + 1)))
+      guard canvas.mode.rawValue == i, tools[i].state == .on else { throw CocoaError(.fileReadUnknown) }
+    }
+    let original = saveButton.run
+    var saves = 0
+    saveButton.run = { saves += 1 }
+    defer { saveButton.run = original; select(.box) }
+    sendEvent(try key(1, "s", .command))
+    guard saves == 1, saveButton.toolTip?.contains("⌘S") == true,
+      redoButton.toolTip?.contains("⇧⌘Z") == true else { throw CocoaError(.fileReadUnknown) }
+    let input = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+    contentView?.addSubview(input)
+    defer { input.removeFromSuperview(); makeFirstResponder(nil) }
+    guard makeFirstResponder(input) else { throw CocoaError(.fileReadUnknown) }
+    sendEvent(try key(18, "1"))
+    _ = performKeyEquivalent(with: try key(1, "s", .command))
+    guard saves == 1, canvas.mode == .spotlight else { throw CocoaError(.fileReadUnknown) }
+    print("PASS editor digit tools, save shortcut and text focus isolation")
   }
 }

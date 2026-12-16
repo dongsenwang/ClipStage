@@ -64,6 +64,7 @@ import Vision
   var tools = [Button]()
   lazy var undoButton = tool("arrow.uturn.backward", "撤销") { [weak self] in self?.undoStep() }
   lazy var longButton = Button("滚动长图") { [weak self] in self?.record() }
+  lazy var saveButton = tool("square.and.arrow.down", "另存为") { [weak self] in self?.save() }
   lazy var shareButton = tool("square.and.arrow.up", "分享") { [weak self] in self?.share() }
   let board: NSPasteboard
   let defaults: UserDefaults
@@ -111,7 +112,9 @@ import Vision
     scroll.backgroundColor = .underPageBackgroundColor
     for mode in MarkupCanvas.Mode.allCases {
       let i = mode.rawValue
-      tools.append(tool(Self.icons[i], Self.labels[i]) { [weak self] in self?.select(mode) })
+      let button = tool(Self.icons[i], Self.labels[i]) { [weak self] in self?.select(mode) }
+      button.toolTip = L(Self.labels[i]) + "  " + String(i + 1)
+      tools.append(button)
     }
     let color = NSColorWell()
     color.color = canvas.ink
@@ -123,7 +126,7 @@ import Vision
     color.setAccessibilityIdentifier("markup.color")
     color.heightAnchor.constraint(equalToConstant: 24).isActive = true
     color.widthAnchor.constraint(equalToConstant: 24).isActive = true
-    let save = tool("square.and.arrow.down", "另存为") { [weak self] in self?.save() }
+    saveButton.toolTip = L("另存为") + "  ⌘S"
     let pin = tool("pin", "钉为对比层") { [weak self] in self?.accept(true) }
     let recognize = tool("text.viewfinder", "提取文字和二维码") { [weak self] in self?.recognize(false) }
     let translate = tool("character.bubble", "翻译") { [weak self] in self?.recognize(true) }
@@ -140,7 +143,7 @@ import Vision
     segments = [
       stack([inset] + tools + [color, undoButton, redoButton]),
       stack([recognize, translate, longButton]),
-      stack([save, pin, shareButton, overflow, confirm]),
+      stack([saveButton, pin, shareButton, overflow, confirm]),
     ]
     for segment in segments { segment.spacing = 3 }
     let bar = stack([segments[0], flexibleGap(), toolbarDivider(), segments[1],
@@ -221,12 +224,23 @@ import Vision
   private func undoStep() {
     if canvas.canUndo { canvas.undoEdit() } else { returnToSelection() }
   }
-  private func handleUndo(_ event: NSEvent) -> Bool {
-    guard event.type == .keyDown, attachedSheet == nil,
-      event.charactersIgnoringModifiers?.lowercased() == "z"
-        || (event.charactersIgnoringModifiers?.isEmpty == true && event.keyCode == 6)
-    else { return false }
+  private func handleShortcut(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, attachedSheet == nil, !(firstResponder is NSText) else { return false }
     let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    if flags.isEmpty {
+      let codes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+      if let n = codes.firstIndex(of: event.keyCode).map({ $0 + 1 }) ?? Int(key),
+         (1...9).contains(n), let mode = MarkupCanvas.Mode(rawValue: n - 1) {
+        select(mode)
+        return true
+      }
+    }
+    if flags == .command && (key == "s" || (key.isEmpty && event.keyCode == 1)) {
+      if !event.isARepeat { saveButton.run() }
+      return true
+    }
+    guard key == "z" || (key.isEmpty && event.keyCode == 6) else { return false }
     if flags == [.command, .shift] {
       canvas.redoEdit()
       return true
@@ -238,11 +252,11 @@ import Vision
     return false
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    handleUndo(event) || super.performKeyEquivalent(with: event)
+    handleShortcut(event) || super.performKeyEquivalent(with: event)
   }
   override func sendEvent(_ event: NSEvent) {
-    if handleUndo(event) { return }
-    guard attachedSheet == nil else {
+    if handleShortcut(event) { return }
+    guard attachedSheet == nil, !(firstResponder is NSText) else {
       super.sendEvent(event)
       return
     }
@@ -253,9 +267,6 @@ import Vision
         return
       case 36, 76:
         accept(false)
-        return
-      case 1 where event.modifierFlags.contains(.command):
-        save()
         return
       default: break
       }
