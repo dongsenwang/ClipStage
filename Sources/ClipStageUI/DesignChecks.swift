@@ -316,6 +316,17 @@ extension MainPanel {
     try clickTestRow(0)
     guard board.string(forType: .string) == prompt else { throw CocoaError(.fileReadUnknown) }
 
+    var stale = long
+    stale.title = "stale duplicate"
+    list.show([long, stale, long], select: long.id)
+    guard list.rows == [long], list.table.numberOfRows == 1, current?.id == long.id
+    else { throw CocoaError(.fileReadUnknown) }
+    busy = true
+    toggle()
+    busy = false
+    guard isVisible else { throw CocoaError(.fileReadUnknown) }
+    print("PASS duplicate history IDs keep first row; busy panel rejects toggle")
+
     let table = list.table
     let row = table.rect(ofRow: 0)
     let point = table.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
@@ -382,7 +393,8 @@ extension MainPanel {
     func text(in range: ClosedRange<Int>) -> String {
       range.compactMap { list.rows[$0].text }.joined(separator: "\n")
     }
-    func drag(from start: NSPoint, to end: NSPoint, flags: NSEvent.ModifierFlags, cancel: Bool = false) throws {
+    func drag(from start: NSPoint, to end: NSPoint, flags: NSEvent.ModifierFlags,
+              cancel: Bool = false, directlyToTable: Bool = false) throws {
       guard table.visibleRect.contains(start), table.visibleRect.contains(end) else {
         print("FAIL marquee fixture bounds", start, end, table.visibleRect)
         throw CocoaError(.fileReadUnknown)
@@ -393,7 +405,8 @@ extension MainPanel {
         NSApp.postEvent(try mouse(.leftMouseUp, end, flags: flags), atStart: true)
       }
       NSApp.postEvent(try mouse(.leftMouseDragged, end, flags: flags), atStart: true)
-      sendEvent(try mouse(.leftMouseDown, start, flags: flags))
+      let down = try mouse(.leftMouseDown, start, flags: flags)
+      if directlyToTable { table.mouseDown(with: down) } else { sendEvent(down) }
     }
 
     for mode in [PasteTriggerMode.confirm, .doubleClick] {
@@ -458,10 +471,13 @@ extension MainPanel {
       print("FAIL Option marquee"); throw CocoaError(.fileReadUnknown)
     }
     let rightEdge = table.rect(ofRow: 0).maxX - 8
-    try drag(from: point(0, x: rightEdge), to: point(2), flags: [])
+    // The synthetic coordinate can overlap the overlay scroller. Exercise the table's trailing zone directly.
+    try drag(from: point(0, x: rightEdge), to: point(2), flags: [], directlyToTable: true)
     guard isVisible, table.marqueeRect == nil, table.selectedRowIndexes == [0, 1, 2],
           board.string(forType: .string) == text(in: 0...2), !exported else {
-      print("FAIL trailing margin marquee"); throw CocoaError(.fileReadUnknown)
+      print("FAIL trailing margin marquee", isVisible, table.marqueeRect as Any, table.selectedRowIndexes,
+            board.string(forType: .string) == text(in: 0...2), exported)
+      throw CocoaError(.fileReadUnknown)
     }
     let beforeCancel = board.changeCount
     try drag(from: point(1), to: point(3, x: 120), flags: .option, cancel: true)
@@ -698,6 +714,18 @@ extension MainPanel {
     var reselected = false
     editor.reselect = { reselected = true }
     editor.orderFrontRegardless()
+    var submissions = 0
+    editor.submit = { _, _ in submissions += 1 }
+    for repeated in [true, false] {
+      guard let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: editor.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36)
+      else { throw CocoaError(.fileReadUnknown) }
+      editor.sendEvent(enter)
+      guard submissions == (repeated ? 0 : 1) else { throw CocoaError(.fileReadUnknown) }
+    }
+    editor.submit = { _, _ in }
+    print("PASS repeated Return cannot submit a second capture")
     try render(editor, "editor")
     try editor.verifyMarkupToolbar(render)
     try editor.verifyEditorKeys()
@@ -1166,6 +1194,18 @@ extension MainPanel {
     guard workspace.files.document == nil else { throw CocoaError(.fileReadUnknown) }
     list.select(3)
     try awaitPreview(workspace.files, PDFView.self)
+    toggleMini()
+    guard let closingMini = mini else { throw CocoaError(.fileReadUnknown) }
+    closingMini.files.step(1)
+    try awaitPreview(closingMini.files, QLPreviewView.self)
+    close()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    guard !isVisible, mini == nil, closingMini.files.document == nil, workspace.files.document == nil
+    else { throw CocoaError(.fileReadUnknown) }
+    toggle()
+    list.select(3)
+    try awaitPreview(workspace.files, PDFView.self)
+    print("PASS direct close with live Quick Look in mini preview")
     print("PASS Quick Look lifecycle across detached views and repeated mini history navigation")
     guard (workspace.files.document as? PDFView)?.document?.string?.contains("Design brief") == true
     else { throw CocoaError(.fileReadUnknown) }

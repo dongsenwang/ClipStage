@@ -77,6 +77,29 @@ import GRDB
         check(try clean(), version + " 重置后无残留")
     }
 
+    let badURL = dir.appendingPathComponent("malformed-rows")
+    let malformedStore = try Store(databaseURL: badURL)
+    let badDB = try DatabaseQueue(path: badURL.path)
+    try badDB.write { db in
+        try db.execute(sql: """
+            INSERT INTO clip(id,kind,title,createdAt,lastCopiedAt,copyCount,fingerprint,deletedAt)
+            VALUES('active-good','text','good',1,1,1,'good-a',NULL),
+                  ('active-bad','text','bad','invalid',2,1,'bad-a',NULL),
+                  ('record-good','text','good',1,1,1,'good-r',3),
+                  ('record-bad','text','bad',1,1,x'FFFF','bad-r',3)
+            """)
+    }
+    check(try malformedStore.activeClips(limit: 10).map(\.id) == ["active-good"],
+          "活跃历史跳过无法解码的值")
+    check(try malformedStore.recordClips().map(\.id) == ["record-good"],
+          "记录层跳过无法解码的值")
+    do {
+        _ = try malformedStore.repeatExact("bad-a")
+        check(false, "坏行精确回读返回可处理的错误")
+    } catch is DatabaseError {
+        check(true, "坏行精确回读返回可处理的错误")
+    }
+
     let store = try Store(databaseURL: dir.appendingPathComponent("new"))
     let a = try text.save(store, source: "A")
     let b = try rich.save(store, source: "B")

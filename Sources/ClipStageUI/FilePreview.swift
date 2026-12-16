@@ -87,7 +87,10 @@ import QuickLookUI
       ? (row.text ?? "").split(separator: "\n").filter { $0.hasPrefix("/") }.map {
         URL(fileURLWithPath: String($0))
       } : links
-    if items == urls && current != nil { return }
+    if items == urls, current != nil {
+      if document == nil, pending == nil, window?.isVisible == true { step(0) }
+      return
+    }
     clear()
     urls = items
     step(0)
@@ -115,8 +118,9 @@ import QuickLookUI
       let readable = await Task.detached(priority: .userInitiated) {
         FileManager.default.isReadableFile(atPath: url.path)
       }.value
-      guard !Task.isCancelled, let self, revision == ticket, window != nil else { return }
+      guard !Task.isCancelled, let self, revision == ticket else { return }
       pending = nil
+      guard window?.isVisible == true else { return }
       guard readable else {
         message.isHidden = false
         return

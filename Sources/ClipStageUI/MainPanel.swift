@@ -24,6 +24,7 @@ import ClipStageStore
   private var openingTime: TimeInterval?
   private var openingID = UUID()
   var busy = false
+  package var blocksGlobalHotkeys: Bool { busy || attachedSheet != nil || NSApp.modalWindow != nil }
   private(set) var quickLookPanel: NSPanel?
   private(set) var quickLookRowID: String?
   var quickLookActive: Bool { quickLookPanel != nil }
@@ -261,13 +262,14 @@ import ClipStageStore
     workspace.startPair(row)
   }
   package func toggle() {
+    guard !blocksGlobalHotkeys else { return }
     if isMiniaturized {
       deminiaturize(nil)
       makeKeyAndOrderFront(nil)
       return
     }
     if isVisible {
-      if attachedSheet == nil { close() }
+      close()
       return
     }
     targetApp = pasteTargetProvider()
@@ -284,6 +286,7 @@ import ClipStageStore
     openingID = UUID()
     openingTime = ProcessInfo.processInfo.systemUptime
     makeKeyAndOrderFront(nil)
+    workspace.update()
     if !isKeyWindow { makeKey() }
     makeFirstResponder(search)
     poller.restart()
@@ -295,7 +298,7 @@ import ClipStageStore
   package override func resignKey() {
     list.table.cancelPendingSingleClick()
     super.resignKey()
-    guard !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
+    guard !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !blocksGlobalHotkeys,
       isVisible, poller.isPanelOpen
     else { return }
     // A nonactivating panel can temporarily resign while the field editor is being installed.
@@ -303,7 +306,7 @@ import ClipStageStore
     let ticket = openingID
     DispatchQueue.main.async { [weak self] in
       guard let self, !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), openingID == ticket, !staysAbove,
-        mini == nil, !isKeyWindow, isVisible, !busy, attachedSheet == nil
+        mini == nil, !isKeyWindow, isVisible, !blocksGlobalHotkeys
       else {
         return
       }
@@ -332,8 +335,8 @@ import ClipStageStore
     toast.dismiss()
     poller.isPanelOpen = false
     poller.restart()
+    if mini != nil { toggleMini(restoringPreview: false) }
     orderOut(nil)
-    if mini != nil { toggleMini() }
     // Keep the shell for instant reopen, never retain a hidden page of clipboard content.
     workspace.first = nil
     rows.removeAll()

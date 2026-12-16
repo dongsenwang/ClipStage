@@ -106,7 +106,7 @@ package final class Store {
                 SELECT id FROM clip WHERE pinned = 0 AND deletedAt IS NULL
                 ORDER BY lastCopiedAt DESC, rowid DESC LIMIT ?))
             ORDER BY pinned DESC, lastCopiedAt DESC, rowid DESC
-            """, arguments: [max(0, limit)]).map(Self.decode)
+            """, arguments: [max(0, limit)]).compactMap(Self.decode)
     }
 
     package func previewPNG(id: String, fingerprint: String) async throws -> Data? {
@@ -122,7 +122,7 @@ package final class Store {
 
     package func recordClips() throws -> [ClipRow] {
         try db.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0 ORDER BY deletedAt DESC").map(Self.decode)
+            try Row.fetchAll(db, sql: "SELECT * FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0 ORDER BY deletedAt DESC").compactMap(Self.decode)
         }
     }
 
@@ -133,12 +133,21 @@ package final class Store {
         }
     }
 
-    static func decode(_ r: Row) -> ClipRow {
-        ClipRow(id: r["id"], kind: r["kind"], preview: r["preview"], title: r["title"], text: r["text"],
-                createdAt: r["createdAt"], lastCopiedAt: r["lastCopiedAt"],
-                copyCount: r["copyCount"], pinned: (r["pinned"] as Int) != 0,
-                deletedAt: r["deletedAt"], fingerprint: r["fingerprint"],
-                sourceBundle: r["sourceBundle"], thumbPath: r["thumbPath"])
+    static func decode(_ row: Row) -> ClipRow? {
+        func value<T: DatabaseValueConvertible>(_ column: String) -> T? {
+            let raw: (any DatabaseValueConvertible)? = row[column]
+            return raw.flatMap { T.fromDatabaseValue($0.databaseValue) }
+        }
+        guard let id: String = value("id"), !id.isEmpty,
+              let kind: String = value("kind"), let title: String = value("title"),
+              let createdAt: Double = value("createdAt"), createdAt.isFinite,
+              let lastCopiedAt: Double = value("lastCopiedAt"), lastCopiedAt.isFinite,
+              let copyCount: Int = value("copyCount"), let pinned: Int = value("pinned"),
+              let fingerprint: String = value("fingerprint") else { return nil }
+        return ClipRow(id: id, kind: kind, preview: value("preview"), title: title, text: value("text"),
+                       createdAt: createdAt, lastCopiedAt: lastCopiedAt, copyCount: copyCount,
+                       pinned: pinned != 0, deletedAt: value("deletedAt"), fingerprint: fingerprint,
+                       sourceBundle: value("sourceBundle"), thumbPath: value("thumbPath"))
     }
 
     // MARK: - Mutations
@@ -199,10 +208,11 @@ package final class Store {
     }
 
     private static func fetch(_ db: Database, _ id: String) throws -> ClipRow {
-        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM clip WHERE id = ?", arguments: [id]) else {
-            throw DatabaseError(message: "写入后未找到剪贴板记录")
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM clip WHERE id = ?", arguments: [id]),
+              let clip = decode(row) else {
+            throw DatabaseError(message: "写入后无法读取剪贴板记录")
         }
-        return decode(row)
+        return clip
     }
 
     /// 删除 = 下放到“记录”（不立即物理删除），3 天后由 purge 清理。

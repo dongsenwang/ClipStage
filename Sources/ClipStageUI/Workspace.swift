@@ -437,7 +437,7 @@ final class PreviewText: NSTextView {
     compare.toolTip = (first?.title ?? L("选择对比项")) + "  ⌘⇧C"
     compare.isEnabled = !empty && first?.id != row?.id
     if row?.kind != "image" || imagePreviewKey == nil { scroll.isHidden = true }
-    let showsFiles = panel.mini == nil && window != nil
+    let showsFiles = panel.mini == nil && window?.isVisible == true
     if showsFiles {
       files.isHidden = row?.kind != "files"
       if files.isHidden { files.clear() }

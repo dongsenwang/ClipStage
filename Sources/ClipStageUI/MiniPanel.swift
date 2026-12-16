@@ -166,7 +166,7 @@ extension MainPanel {
       button.setAccessibilityLabel(L(button.languageKey))
     }
   }
-  func toggleMini() {
+  func toggleMini(restoringPreview: Bool = true) {
     hoverDetail.dismiss()
     let anchor = CGPoint(x: frame.minX, y: frame.maxY)
     let size: NSSize
@@ -208,11 +208,11 @@ extension MainPanel {
     if mini == nil, let root = contentView {
       workspace.frame = root.bounds
       root.addSubview(workspace)
-      workspace.update()
+      if restoringPreview { workspace.update() }
     }
     updateLevel()
     if let mini, isVisible { mini.syncClipboard() }
-    if mini == nil && isVisible { makeFirstResponder(search) }
+    if restoringPreview, mini == nil, isVisible { makeFirstResponder(search) }
   }
   @objc func openViewer() {
     guard let row = current else { return }

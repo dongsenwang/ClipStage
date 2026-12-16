@@ -242,7 +242,7 @@ import ScreenCaptureKit
                 "org.keepassxc.keepassxc", "com.apple.Passwords", "com.lastpass.LastPass",
             ],
         ])
-        shortcuts.execute = { [weak self] i in self?.perform(i) }
+        shortcuts.execute = { [weak self] action in self?.performShortcut(action) }
         poller.onCopy = { [weak self] payload, source in
             guard let self else { return }
             do { try store.validateSize(payload.assets) } catch { return }
@@ -382,6 +382,17 @@ import ScreenCaptureKit
         HotKeyCenter.shared.unregisterAll()
         panel.toggle()
         guard panel.isVisible else { throw CocoaError(.fileReadUnknown) }
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 100),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        panel.beginSheet(sheet)
+        performShortcut(0)
+        performShortcut(1)
+        panel.toggle()
+        let stayedAttached = panel.isVisible && panel.attachedSheet === sheet
+        panel.endSheet(sheet)
+        sheet.orderOut(nil)
+        guard stayedAttached else { throw CocoaError(.fileReadUnknown) }
+        print("PASS global history and capture shortcuts preserve attached sheet")
         try render(panel, "history")
         func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
             guard
@@ -678,6 +689,12 @@ import ScreenCaptureKit
         }
     }
     @objc func command(_ sender: NSMenuItem) { perform(sender.tag) }
+    func performShortcut(_ action: Int) {
+        guard NSApp.modalWindow == nil,
+              !NSApp.windows.contains(where: { $0.isVisible && $0.attachedSheet != nil }),
+              history?.blocksGlobalHotkeys != true else { return }
+        perform(action)
+    }
     func perform(_ action: Int) {
         switch action {
         case 0: panel.toggle()

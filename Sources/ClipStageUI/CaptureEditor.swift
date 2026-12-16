@@ -265,7 +265,7 @@ import Vision
         cancel()
         return
       case 36, 76:
-        accept(false)
+        if !event.isARepeat { accept(false) }
         return
       default: break
       }
@@ -328,7 +328,7 @@ import Vision
     alert.addButton(withTitle: L("完成"))
     alert.addButton(withTitle: L("复制原文"))
     alert.beginSheetModal(for: self) { [weak self] response in
-      guard response == .alertSecondButtonReturn, let self else { return }
+      guard response == .alertSecondButtonReturn, let self, isVisible else { return }
       PasteboardWriter.copyRecognitionResult(source, to: self.board)
     }
   }
@@ -395,10 +395,9 @@ import Vision
         alert.accessoryView = area
         alert.addButton(withTitle: L("完成"))
         if !result.isEmpty { alert.addButton(withTitle: L("复制")) }
-        alert.beginSheetModal(for: self) { response in
-          if response == .alertSecondButtonReturn {
-            PasteboardWriter.copyRecognitionResult(result, to: self.board)
-          }
+        alert.beginSheetModal(for: self) { [weak self] response in
+          guard response == .alertSecondButtonReturn, let self, isVisible else { return }
+          PasteboardWriter.copyRecognitionResult(result, to: board)
         }
       } catch { if isVisible && !Task.isCancelled { report(error) } }
     }

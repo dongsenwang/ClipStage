@@ -144,19 +144,24 @@ import ClipStageKit
     self.query = query
     table.resetSelectionAnchor()
     let prior = rowByID
-    rows = items
-    rowByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+    var indexed = [String: ClipRow](minimumCapacity: items.count)
+    rows = items.filter { row in
+      guard indexed[row.id] == nil else { return false }
+      indexed[row.id] = row
+      return true
+    }
+    rowByID = indexed
     var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
     snapshot.appendSections([0])
-    snapshot.appendItems(items.map(\.id))
+    snapshot.appendItems(rows.map(\.id))
     snapshot.reloadItems(
-      items.compactMap { item in
+      rows.compactMap { item in
         guard let previous = prior[item.id], queryChanged || previous != item else { return nil }
         return item.id
       })
     source.apply(snapshot, animatingDifferences: false)
     tile()
-    if !items.isEmpty { select(items.firstIndex { $0.id == id } ?? 0) }
+    if !rows.isEmpty { select(rows.firstIndex { $0.id == id } ?? 0) }
   }
   func select(_ n: Int) {
     guard !rows.isEmpty else { return }
