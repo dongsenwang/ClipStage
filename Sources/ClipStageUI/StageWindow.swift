@@ -19,6 +19,7 @@ private final class Handle: NSView {
   weak var replacing: StageWindow?
   package var selectPartner: (ClipRow) -> Void = { _ in }
   package var board: NSPasteboard = .general
+  let toast = ToastHUD()
   var windows = [StageWindow]()
   let store: Store
   let defaults: UserDefaults
@@ -417,9 +418,11 @@ private final class Handle: NSView {
   func copyPlainText() {
     guard let board = manager?.board, let text = PasteboardWriter.plainText([assets]),
       PasteboardWriter.write(text, to: board) else { NSSound.beep(); return }
+    manager?.toast.show(L("已复制"), near: self)
   }
   func copyAll() {
-    if let board = manager?.board, !PasteboardWriter.write(assets, to: board) { NSSound.beep() }
+    guard let manager, PasteboardWriter.write(assets, to: manager.board) else { NSSound.beep(); return }
+    manager.toast.show(L("已复制"), near: self)
   }
   @objc func opacity() {
     alphaValue = max(0.12, slider.doubleValue)

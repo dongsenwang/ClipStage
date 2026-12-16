@@ -200,6 +200,25 @@ package final class Store {
         }
     }
 
+    /// Restore only existing records. Repeated or stale IDs leave active history untouched.
+    @discardableResult
+    package func restoreFromRecord(_ ids: [String], pinned: Set<String> = []) throws -> [String] {
+        guard !ids.isEmpty else { return [] }
+        let now = Date().timeIntervalSince1970
+        return try db.write { db in
+            let update = try db.makeStatement(sql: """
+                UPDATE clip SET deletedAt = NULL, lastCopiedAt = ?, pinned = ?
+                WHERE id = ? AND deletedAt IS NOT NULL
+                """)
+            var restored = [String]()
+            for id in ids {
+                try update.execute(arguments: [now, pinned.contains(id) ? 1 : 0, id])
+                if db.changesCount > 0 { restored.append(id) }
+            }
+            return restored
+        }
+    }
+
     /// 放出：从记录回到活跃区（清空删除标记，刷新时间）。
     package func promoteFromRecord(_ clipId: String) throws {
         try db.write { db in

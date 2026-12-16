@@ -79,6 +79,8 @@ import ClipStageStore
 
   lazy var hoverDetail = HoverDetail(self)
   var mini: MiniPanel?
+  let toast = ToastHUD()
+  private var removedBatches = [(ids: [String], pinned: Set<String>)]()
   var staysAbove = false
   var regularSize = NSSize.zero
   var regularMinimum = NSSize.zero
@@ -175,6 +177,7 @@ import ClipStageStore
         throw CocoaError(.fileWriteUnknown)
       }
       close()
+      toast.show(L("已复制"), near: self)
     } catch { report(error) }
   }
   package func compareFromStage(_ row: ClipRow) {
@@ -248,6 +251,7 @@ import ClipStageStore
     hoverDetail.dismiss()
     openingID = UUID()
     openingTime = nil
+    toast.dismiss()
     poller.isPanelOpen = false
     poller.restart()
     orderOut(nil)
@@ -305,7 +309,10 @@ import ClipStageStore
         query.isEmpty || searchIndex[i].localizedCaseInsensitiveContains(query) else { return nil }
       return row
     }
-    list.show(result, select: result.max { $0.lastCopiedAt < $1.lastCopiedAt }?.id, query: query)
+    let selected = mini == nil ? nil : current?.id
+    let preferred = selected.flatMap { id in result.first(where: { $0.id == id }) }
+      ?? result.max { $0.lastCopiedAt < $1.lastCopiedAt }
+    list.show(result, select: preferred?.id, query: query)
     workspace.update()
   }
   package override func sendEvent(_ event: NSEvent) {
@@ -332,6 +339,19 @@ import ClipStageStore
         field.selectAll(nil)
         return
       }
+      if let mini, attachedSheet == nil {
+        if modifiers.isEmpty {
+          switch event.keyCode {
+          case 123, 126: mini.step(-1); return
+          case 124, 125: mini.step(1); return
+          default: break
+          }
+        }
+        if (modifiers.isEmpty || modifiers == .shift) && [36, 76].contains(event.keyCode) {
+          if !event.isARepeat { mini.pasteButton.run() }
+          return
+        }
+      }
       if modifiers.isEmpty && event.isARepeat && [36, 76, 53].contains(event.keyCode) { return }
       let wasPreviewing = quickLookActive
       if pendingSearch != nil && (firstResponder === list.table || [36, 76, 125, 126].contains(event.keyCode)) {
@@ -354,6 +374,10 @@ import ClipStageStore
             closeQuickLook()
             pasteSelection(plain: true)
           }
+          return
+        }
+        if modifiers == .command, event.keyCode == 6, attachedSheet == nil {
+          if !event.isARepeat { undoRemoval() }
           return
         }
         if modifiers == .command && event.keyCode == 0 {
@@ -466,10 +490,14 @@ import ClipStageStore
     settings()
   }
   @objc func pin() {
-    if let row = current {
-      mutate { try store.setPinned(row.id, !row.pinned) }
+    guard let row = current else { return }
+    do {
+      try store.setPinned(row.id, !row.pinned)
+      maintain()
+      reload()
       if let index = list.rows.firstIndex(where: { $0.id == row.id }) { list.select(index) }
-    }
+      toast.show(L(row.pinned ? "已取消置顶" : "已置顶"), near: self)
+    } catch { report(error) }
   }
   @objc func selectAllHistory() {
     makeFirstResponder(list.table)
@@ -480,9 +508,37 @@ import ClipStageStore
     list.table.selectRowIndexes(indexes, byExtendingSelection: false)
   }
   @objc func demote() {
-    let ids = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0].id : nil }
-    guard !ids.isEmpty else { return }
-    mutate { try store.demoteToRecord(ids) }
+    let selected = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
+    guard !selected.isEmpty else { return }
+    let ids = selected.map(\.id)
+    do {
+      try store.demoteToRecord(ids)
+      removedBatches.append((ids, Set(selected.filter(\.pinned).map(\.id))))
+      if removedBatches.count > 20 { removedBatches.removeFirst() }
+      maintain()
+      reload()
+      toast.show(L("已移入记录 · ⌘Z 撤销"), near: self)
+    } catch { report(error) }
+  }
+
+  private func undoRemoval() {
+    do {
+      while let batch = removedBatches.last {
+        let restored = try store.restoreFromRecord(batch.ids, pinned: batch.pinned)
+        removedBatches.removeLast()
+        guard !restored.isEmpty else { continue }
+        maintain()
+        reload()
+        let ids = Set(restored)
+        let matching = IndexSet(list.rows.indices.filter { ids.contains(list.rows[$0].id) })
+        if let first = matching.first {
+          list.table.selectRowIndexes(matching, byExtendingSelection: false)
+          list.table.scrollRowToVisible(first)
+        }
+        toast.show(L("已撤销移除"), near: self)
+        return
+      }
+    } catch { report(error) }
   }
   @objc func openStage() {
     if let row = current {

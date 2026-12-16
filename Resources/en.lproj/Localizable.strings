@@ -246,3 +246,8 @@
 "当前区域不可滚动或已到底部" = "Region cannot scroll or is at the bottom";
 "重叠不足，已减慢自动滚动" = "Low overlap. Auto-scroll slowed.";
 "拖动可导出选中的条目" = "Drag to export the selected items";
+"粘贴当前条目" = "Paste the current item";
+"当前条目已复制" = "Current item copied";
+"已取消置顶" = "Unpinned";
+"已移入记录 · ⌘Z 撤销" = "Moved to Records · ⌘Z to undo";
+"已撤销移除" = "Removal undone";

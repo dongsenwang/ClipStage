@@ -402,6 +402,15 @@ import ClipStageStore
   let moved = try store.recordClips().filter { $0.id == pin.id || $0.id == rows[1].id }
   check(moved.count == 2 && moved.allSatisfy { !$0.pinned && $0.deletedAt != nil }
     && moved.first?.deletedAt == moved.last?.deletedAt, "批量移入记录并取消置顶")
+  let restored = try store.restoreFromRecord([pin.id, rows[1].id, rows[1].id, "missing"], pinned: [pin.id])
+  let afterRestore = try store.activeClips(limit: 100)
+  check(restored == [pin.id, rows[1].id]
+    && afterRestore.first?.id == pin.id && afterRestore.first?.pinned == true
+    && afterRestore.contains { $0.id == rows[1].id && $0.deletedAt == nil && $0.copyCount == rows[1].copyCount },
+    "批量撤销恢复活动状态、原置顶与复制计数，跳过重复和不存在的 ID")
+  check(try store.restoreFromRecord(restored).isEmpty && store.activeClips(limit: 100) == afterRestore,
+    "重复撤销不修改已活动的条目")
+  try store.demoteToRecord(restored)
   let revived = try add(501)
   check(
     revived.id == pin.id && revived.copyCount == 2 && revived.deletedAt == nil && !revived.pinned,

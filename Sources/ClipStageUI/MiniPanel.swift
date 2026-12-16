@@ -1,4 +1,5 @@
 import AppKit
+import ClipStageKit
 
 // Reuse the live selection. Only detached viewers own a snapshot of the original payload.
 @MainActor final class MiniPanel: NSView {
@@ -11,6 +12,11 @@ import AppKit
   let separator = NSBox()
   lazy var above = tool("macwindow.on.rectangle", "主面板置顶") { [weak self] in
     self?.panel.toggleAbove()
+  }
+  lazy var pasteButton = Button("粘贴 ↩") { [weak self] in
+    guard let self, panel.current != nil else { return }
+    panel.list.select(panel.list.table.selectedRow)
+    panel.paste()
   }
   lazy var previous = tool("chevron.left", "上一条") { [weak self] in self?.step(-1) }
   lazy var next = tool("chevron.right", "下一条") { [weak self] in self?.step(1) }
@@ -36,7 +42,10 @@ import AppKit
     preview.lineBreakMode = .byWordWrapping
     preview.font = .preferredFont(forTextStyle: .body)
     position.textColor = Ink.muted
-    let bar = stack([previous, position, next, above, expand])
+    pasteButton.setAccessibilityIdentifier("mini.paste")
+    pasteButton.toolTip = L("粘贴当前条目")
+    pasteButton.setAccessibilityHelp(L("粘贴当前条目"))
+    let bar = stack([previous, position, next, pasteButton, above, expand])
     bar.spacing = 4
     bar.frame = .init(x: 8, y: 6, width: 268, height: 30)
     addSubview(bar)
@@ -73,7 +82,23 @@ import AppKit
     files.frame = preview.frame
     excerpt.frame = preview.frame
   }
-  func step(_ delta: Int) { panel.list.select(panel.list.table.selectedRow + delta) }
+  func step(_ delta: Int) {
+    let index = panel.list.table.selectedRow + delta
+    guard panel.list.rows.indices.contains(index) else { return }
+    panel.list.select(index)
+    syncClipboard()
+  }
+
+  func syncClipboard() {
+    guard let row = panel.current else { return }
+    do {
+      let assets = try panel.store.assets(for: row.id)
+      guard PasteboardWriter.write(assets, to: panel.poller.board) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      panel.toast.show(L("当前条目已复制"), near: panel)
+    } catch { report(error) }
+  }
   func refresh() {
     source.stringValue =
       panel.current.map { row in
@@ -113,6 +138,7 @@ import AppKit
     excerpt.stringValue = label
     excerpt.isHidden = preview.image != nil || !files.isHidden
     preview.isEnabled = panel.current != nil
+    pasteButton.isEnabled = panel.current != nil
     preview.toolTip = L("在新视窗中打开")
     preview.setAccessibilityLabel(L("在新视窗中打开") + " " + label)
   }
@@ -156,6 +182,10 @@ extension MainPanel {
       regularSize = frame.size
       regularMinimum = minSize
       regularMaximum = maxSize
+      closeQuickLook(focus: false)
+      workspace.first = nil
+      list.select(list.table.selectedRow)
+      workspace.update()
       makeFirstResponder(nil)
       workspace.removeFromSuperview()
       size = .init(width: 284, height: 196)
@@ -179,6 +209,7 @@ extension MainPanel {
       root.addSubview(workspace)
     }
     updateLevel()
+    if let mini, isVisible { mini.syncClipboard() }
     if mini == nil && isVisible { makeFirstResponder(search) }
   }
   @objc func openViewer() {

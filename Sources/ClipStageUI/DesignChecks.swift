@@ -511,7 +511,7 @@ extension MainPanel {
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     defaults.set(savedClick, forKey: "singleClickPaste")
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-      let chars = [0: "a", 19: "é", 35: "p", 51: "\u{7f}", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
+      let chars = [0: "a", 6: "z", 19: "é", 35: "p", 51: "\u{7f}", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
@@ -738,6 +738,20 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     print("PASS PDF and text adjust to viewport")
+    guard let compact = mini, let currentIndex = list.rows.firstIndex(where: { $0.id == current?.id }),
+          currentIndex > 0, list.rows[currentIndex - 1].kind == "text"
+    else { throw CocoaError(.fileReadUnknown) }
+    let miniOrder = list.rows.map(\.id)
+    let activeBeforeMini = try store.activeClips(limit: 100)
+    compact.previous.run()
+    let expectedMini = list.rows[currentIndex - 1]
+    guard current?.id == expectedMini.id, poller.board.string(forType: .string) == expectedMini.text,
+          poller.board.types?.contains(PasteboardPoller.marker) == true,
+          compact.pasteButton.accessibilityIdentifier() == "mini.paste"
+    else { print("FAIL mini navigation clipboard"); throw CocoaError(.fileReadUnknown) }
+    poller.poll(source: "test")
+    guard try store.activeClips(limit: 100) == activeBeforeMini, list.rows.map(\.id) == miniOrder
+    else { throw CocoaError(.fileReadUnknown) }
     let historyBefore = try store.activeClips(limit: 100)
     guard let selection = textStage.scroll.documentView as? NSTextView,
       let copyEvent = NSEvent.keyEvent(
@@ -761,7 +775,26 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     viewers.closeAll()
-    toggleMini()
+    compact.pasteButton.run()
+    guard !isVisible, poller.board.string(forType: .string) == expectedMini.text
+    else { print("FAIL mini paste button"); throw CocoaError(.fileReadUnknown) }
+    toggle()
+    for flags: NSEvent.ModifierFlags in [[], .shift] {
+      guard let index = list.rows.firstIndex(where: { $0.id == expectedMini.id })
+      else { throw CocoaError(.fileReadUnknown) }
+      list.table.selectRowIndexes(IndexSet([index, min(index + 1, list.rows.count - 1)]), byExtendingSelection: false)
+      toggleMini()
+      guard list.table.numberOfSelectedRows == 1, let row = current
+      else { throw CocoaError(.fileReadUnknown) }
+      try historyKey(123, [])
+      let shown = current ?? row
+      try historyKey(36, flags)
+      guard !isVisible, poller.board.types?.contains(PasteboardPoller.marker) == true,
+            shown.kind != "text" || poller.board.string(forType: .string) == shown.text
+      else { print("FAIL mini return paste"); throw CocoaError(.fileReadUnknown) }
+      toggle()
+    }
+    print("PASS mini navigation sync, order, paste button and Return routes")
     viewer = originalViewer
     print("PASS independent file and text snapshots, navigation and close")
     search.stringValue = "no-such-result"
@@ -773,6 +806,27 @@ extension MainPanel {
     guard search.stringValue.isEmpty, filters.selectedSegment == 0, workspace.resetFilters.isHidden,
           list.selected != nil, firstResponder === table else { print("FAIL reset filters"); throw CocoaError(.fileReadUnknown) }
     print("PASS quick look modified actions, search editing isolation and reset filters")
+    let removed = Set(list.rows.prefix(2).map(\.id))
+    guard removed.count == 2 else { throw CocoaError(.fileReadUnknown) }
+    list.table.selectRowIndexes([0, 1], byExtendingSelection: false)
+    focusHistoryList()
+    try historyKey(51, .command)
+    guard removed.isDisjoint(with: Set(list.rows.map(\.id))) else { throw CocoaError(.fileReadUnknown) }
+    makeFirstResponder(search)
+    search.selectText(nil)
+    try historyKey(6, .command)
+    guard removed.isDisjoint(with: Set(list.rows.map(\.id))) else { throw CocoaError(.fileReadUnknown) }
+    focusHistoryList()
+    let responder = firstResponder
+    let keyWindow = NSApp.keyWindow
+    try historyKey(6, .command)
+    let selectionAfterUndo = Set(list.table.selectedRowIndexes.map { list.rows[$0].id })
+    guard selectionAfterUndo == removed, firstResponder === responder,
+          NSApp.keyWindow === keyWindow, toast.isVisible
+    else { print("FAIL removal undo or toast focus", selectionAfterUndo.count, removed.count, selectionAfterUndo == removed, firstResponder === responder, NSApp.keyWindow === keyWindow, toast.isVisible); throw CocoaError(.fileReadUnknown) }
+    RunLoop.main.run(until: Date().addingTimeInterval(1.6))
+    guard !toast.isVisible else { print("FAIL toast lifetime"); throw CocoaError(.fileReadUnknown) }
+    print("PASS batch removal undo, search isolation and toast dismissal")
     workspace.choose()
     let original = workspace.first?.id
     workspace.exchange()
