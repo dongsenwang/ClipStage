@@ -329,7 +329,7 @@ import ScreenCaptureKit
   }
   private func startLong(_ region: CGRect, _ sample: @escaping () async throws -> CGImage) {
     target?.activate()
-    let hud = ScrollRecorder(rect: region, sample: sample)
+    let hud = ScrollRecorder(rect: region, defaults: defaults, sample: sample)
     recorder = hud
     hud.complete = { [weak self] result in
       self?.recorder = nil

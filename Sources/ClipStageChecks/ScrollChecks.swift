@@ -4,6 +4,25 @@ import ClipStageCore
 import ClipStageKit
 
 func checkScroll() async throws {
+  var pace = ScrollPace(height: 300)
+  check(pace.step == 81 && !pace.hasAdvanced, "自动滚动初始步长")
+  check(pace.observe(.unchanged, sampleHeight: 600) == .proceed &&
+        pace.observe(.unchanged, sampleHeight: 600) == .stationary && pace.probeCount == 2, "无进展的滚动探测")
+  _ = pace.observe(.advance(40), sampleHeight: 600)
+  check(pace.hasAdvanced && pace.step > 81, "按图像相对位移提高步长")
+  let faster = pace.step
+  _ = pace.observe(.advance(400), sampleHeight: 600)
+  check(pace.step < faster, "大位移降低步长")
+  let beforeUncertain = pace.step
+  check(pace.observe(.uncertain, sampleHeight: 600) == .uncertain && pace.step < beforeUncertain, "匹配不确定时降速")
+  check(pace.observe(.unchanged, sampleHeight: 600) == .proceed &&
+        pace.observe(.unchanged, sampleHeight: 600) == .proceed && pace.waitMS == 400, "懒加载宽限")
+  _ = pace.observe(.advance(90), sampleHeight: 600)
+  check(pace.consecutiveUnchanged == 0, "重新前进清空判底计数")
+  _ = pace.observe(.unchanged, sampleHeight: 600)
+  _ = pace.observe(.unchanged, sampleHeight: 600)
+  check(pace.observe(.unchanged, sampleHeight: 600) == .edge, "持续未前进时判底")
+  check(pace.observe(.limit, sampleHeight: 600) == .limit, "容量上限独立处理")
   let w = 256
   let h = 300
   func page(_ start: Int, _ height: Int, _ fixed: Bool = false) -> CGImage? {

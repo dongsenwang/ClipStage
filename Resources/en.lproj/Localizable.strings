@@ -237,3 +237,11 @@
 "打开系统设置" = "Open System Settings";
 "拖到系统设置列表，再打开对应权限" = "Drag into System Settings, then enable the permission";
 "当前未运行应用包，无法拖拽，请打开系统设置" = "No app bundle to drag. Open System Settings instead.";
+"手动滚动" = "Manual";
+"智能自动滚动" = "Smart Auto";
+"滚动模式" = "Scroll Mode";
+"自动滚动需要辅助功能权限" = "Auto-scroll needs Accessibility permission";
+"等待辅助功能授权" = "Waiting for Accessibility";
+"正在自动滚动" = "Auto-scrolling";
+"当前区域不可滚动或已到底部" = "Region cannot scroll or is at the bottom";
+"重叠不足，已减慢自动滚动" = "Low overlap. Auto-scroll slowed.";

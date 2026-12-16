@@ -307,9 +307,10 @@ extension MainPanel {
     guard try canvas.flattened().colorSpace?.name == CGColorSpace.displayP3 else {
       throw CocoaError(.fileReadUnknown)
     }
+    try verifyAutoScroll(render)
     var samplesTaken = 0
     var committed = false
-    let hud = ScrollRecorder(rect: frame) {
+    let hud = ScrollRecorder(rect: frame, defaults: defaults) {
       samplesTaken += 1
       return p3
     }
@@ -995,4 +996,50 @@ extension CaptureEditor {
   RunLoop.current.run(until: Date().addingTimeInterval(1.5))
   guard !card.isVisible, !card.checking else { throw CocoaError(.fileReadUnknown) }
   print("PASS permission card file URL and automatic dismissal")
+}
+
+@MainActor private func verifyAutoScroll(_ render: (NSWindow, String) throws -> Void) throws {
+  let domain = UUID().uuidString
+  guard let prefs = UserDefaults(suiteName: domain) else { throw CocoaError(.fileReadUnknown) }
+  defer { prefs.removePersistentDomain(forName: domain) }
+  var offset = 0
+  var injections = 0
+  let hud = ScrollRecorder(rect: CGRect(x: 200, y: 200, width: 256, height: 300), defaults: prefs,
+    granted: { true }, inject: { _ in
+      injections += 1
+      offset = min(offset + 80, 160)
+      return true
+    }) {
+      var data = Data()
+      for y in offset..<offset + 300 {
+        for x in 0..<256 {
+          let pixel = UInt8(truncatingIfNeeded: y * 71 + x / 9 * 73 + y * (x / 17) * 37)
+          data.append(contentsOf: [pixel, pixel, pixel, 255])
+        }
+      }
+      guard let provider = CGDataProvider(data: data as CFData),
+            let image = CGImage(width: 256, height: 300, bitsPerComponent: 8, bitsPerPixel: 32,
+              bytesPerRow: 1024, space: CGColorSpaceCreateDeviceRGB(),
+              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+              provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+      else { throw CocoaError(.fileReadUnknown) }
+      return image
+    }
+  defer { if hud.isVisible { hud.abort() } }
+  var output: CGImage?
+  hud.complete = { output = $0 }
+  hud.start()
+  guard hud.mode == .manual, hud.listenerCount == 0,
+        hud.selector.accessibilityIdentifier() == "hud.scrollMode",
+        hud.status.accessibilityIdentifier() == "hud.status" else { throw CocoaError(.fileReadUnknown) }
+  try render(hud, "hud-manual")
+  hud.setMode(.auto)
+  try render(hud, "hud-auto")
+  let deadline = Date().addingTimeInterval(3)
+  while output == nil && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+  guard output?.height == 460, injections == 4, hud.listenerCount == 0, !hud.isVisible else {
+    print("FAIL auto scroll", output?.height as Any, injections, hud.listenerCount)
+    throw CocoaError(.fileReadUnknown)
+  }
+  print("PASS scroll HUD modes, closed loop and listener cleanup")
 }
