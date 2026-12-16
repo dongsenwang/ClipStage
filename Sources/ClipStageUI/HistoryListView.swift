@@ -13,7 +13,8 @@ import ClipStageKit
   }()
   var changed: () -> Void = {}
   let table = HistoryTable()
-  var rows = [ClipRow]()
+  private(set) var rows = [ClipRow]()
+  private var rowByID = [String: ClipRow]()
   private var query = ""
 
   static func highlighted(_ title: String, body: String?, query: String) -> NSAttributedString {
@@ -59,7 +60,7 @@ import ClipStageKit
   var assets: (String) -> [(String, Data)] = { _ in [] }
   private lazy var source = DragSource(tableView: table) {
     [weak self] table, _, index, id in
-    guard let row = self?.rows.first(where: { $0.id == id }) else { return NSView() }
+    guard let row = self?.rowByID[id] else { return NSView() }
     let key = NSUserInterfaceItemIdentifier("history")
     let cell = table.makeView(withIdentifier: key, owner: nil) as? HistoryCell ?? HistoryCell()
     if cell.identifier == nil {
@@ -157,8 +158,9 @@ import ClipStageKit
     let queryChanged = self.query != query
     self.query = query
     table.resetRange()
-    let prior = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    let prior = rowByID
     rows = items
+    rowByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
     var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
     snapshot.appendSections([0])
     snapshot.appendItems(items.map(\.id))

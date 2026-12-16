@@ -18,39 +18,6 @@ check(["123456", "202612160001", "ffffff", "#ab", "#12345g", "rgb(256,0,0)", "rg
 check(LinkTitle.short("https://example.org/a/Hello%20World/?key=test#x") == "example.org / Hello World", "离线标题仅显示主机和末段")
 check(LinkTitle.short("https://example.org/") == "example.org", "根链接显示主机")
 check(["file:///a", "http://", "order 123", "https://a.test/ x"].allSatisfy { LinkTitle.short($0) == nil }, "排除无效链接")
-let now = Date(timeIntervalSince1970: 1_800_000_000)
-func cand(_ secondsAgo: TimeInterval, pinned: Bool = false) -> RetentionPolicy.Candidate {
-    .init(id: UUID(), createdAt: now.addingTimeInterval(-secondsAgo), pinned: pinned)
-}
-
-do {
-    let items = (0..<30).map { cand(TimeInterval($0) * 60) }
-    let d = RetentionPolicy(activeCount: 20, recordRetentionDays: 3, now: now).decide(items)
-    check(d.keep.count == 30, "3 天内 30 条全部保留（20 活跃 + 10 记录）")
-    check(d.tier.values.filter { $0 == .active }.count == 20, "活跃层恰好 20 条")
-    check(d.tier.values.filter { $0 == .record }.count == 10, "记录层 10 条")
-    check(d.expire.isEmpty, "无过期")
-}
-do {
-    var items = (0..<20).map { cand(TimeInterval($0) * 60) }
-    let old = cand(4 * 86_400); items.append(old)
-    let d = RetentionPolicy(activeCount: 20, now: now).decide(items)
-    check(d.tier[old.id] == .record, "老内容刚下放从下放时刻计龄")
-    var record = old
-    record.deletedAt = now.addingTimeInterval(-4*86400)
-    check(RetentionPolicy(now:now).decide([record]).expire == [old.id], "下放超 3 天过期，即使活跃层有空位")
-    record.deletedAt = now.addingTimeInterval(-3*86400)
-    check(RetentionPolicy(now:now).decide([record]).tier[old.id] == .record, "记录恰满 3 天不提前删除")
-    var repeated = old
-    repeated.lastCopiedAt = now.addingTimeInterval(1)
-    check(RetentionPolicy(activeCount:1,now:now).decide([repeated,cand(0)]).tier[old.id] == .active, "重复复制刷新活跃排序")
-}
-do {
-    let pinnedOld = cand(30 * 86_400, pinned: true)
-    let items = (0..<25).map { cand(TimeInterval($0 + 1) * 60) } + [pinnedOld]
-    let d = RetentionPolicy(activeCount: 20, now: now).decide(items)
-    check(d.keep.contains(pinnedOld.id) && !d.expire.contains(pinnedOld.id), "置顶永不因策略删除")
-}
 let enabled: Set<String> = ["public.utf8-plain-text", "public.png", "public.file-url", "public.rtf"]
 check(ClipClassifier.classify([.init(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"], plainText: "s")], enabled: enabled) == .ignore(reason: "concealed"), "ConcealedType 拒绝")
 check(ClipClassifier.classify([.init(types: ["public.utf8-plain-text"], plainText: "  \n ")], enabled: enabled) == .ignore(reason: "no-enabled-type"), "空白文本拒绝")
@@ -110,6 +77,14 @@ func checkDatabase() throws {
         try store.activeClips(limit: 100).count == active && store.recordClips().count == records
     }
     check(try counts(20, 5), "真实库活跃 20 / 记录 5")
+    let snapshot = try store.snapshot(limit: 100)
+    check(snapshot.active == (try store.activeClips(limit: 100)) && snapshot.recordCount == 5
+        && snapshot.active.first?.id == duplicate.id, "快照同时读取最近复制排序、活跃项与记录数")
+    try store.setPinned(duplicate.id, true)
+    let pinned = try store.snapshot(limit: 0)
+    check(pinned.active.map(\.id) == [duplicate.id] && pinned.recordCount == snapshot.recordCount,
+          "快照限额为零时仍返回置顶项与记录数")
+    try store.setPinned(duplicate.id, false)
     try store.demoteToRecord(duplicate.id)
     check(try counts(19, 6), "下放到记录层")
     try store.promoteFromRecord(duplicate.id)

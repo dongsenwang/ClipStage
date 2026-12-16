@@ -17,7 +17,6 @@
 "复制" = "Copy";
 "好" = "OK";
 "完成" = "Done";
-"对比 ⌥↩" = "Stage ⌥↩";
 "对比层" = "Stages";
 "将未置顶历史移入记录？超限的旧记录将永久删除。" = "Move unpinned history to Records? Old records over the limits will be permanently deleted.";
 "屏幕录制" = "Screen Recording";
@@ -45,7 +44,6 @@
 "文件" = "Files";
 "文本" = "Text";
 "显示菜单栏图标" = "Show menu bar icon";
-"未授权" = "Not allowed";
 "权限" = "Permissions";
 "永久清除所有条目并恢复默认设置？" = "Erase all entries and reset preferences?";
 "添加应用" = "Add Apps";
@@ -96,7 +94,6 @@
 "并排对比" = "Compare";
 "开始使用 ClipStage" = "Get started with ClipStage";
 "悬浮 ⌥↩" = "Float ⌥↩";
-"拖动选区" = "Drag a region";
 "按系统提示授权" = "Ask on access";
 "按需授权。未开启自动粘贴时，可用 ⌘V 手动粘贴。" = "Permissions are optional. Use ⌘V to paste manually.";
 "控制哪些内容会进入历史" = "Choose what appears in your history.";
@@ -124,12 +121,10 @@
 "仅保留已成功拼接的部分？" = "Keep only the matched part?";
 "分享" = "Share";
 "另存为" = "Save As";
-"向下滚动页面，保留部分重叠" = "Scroll down slowly, keeping some overlap";
 "已达时长上限" = "Time limit reached";
 "已达长度上限" = "Image limit reached";
 "截图标注" = "Markup";
 "拖动标注 · Esc 取消" = "Drag to annotate · Esc to cancel";
-"提取文字" = "Recognize Text";
 "撤销" = "Undo";
 "放大" = "Zoom In";
 "文字" = "Text";
@@ -155,9 +150,7 @@
 "暂无记录" = "No records";
 "从记录删除后无法恢复" = "Deleting a record is permanent";
 "记录已恢复" = "Restored";
-"已移入记录" = "Moved to Records";
 "取消置顶" = "Unpin";
-"按下 ⌘V 粘贴" = "Press ⌘V to paste";
 "轻量常驻 · 后台仅采集纯文本" = "Lightweight mode · Save plain text only";
 "仅注册历史快捷键" = "Register only the history shortcut";
 "截图、拼接、对比和文字识别按需启动" = "Capture, stitching, stages and text recognition run on demand.";
@@ -175,7 +168,6 @@
 "下一条" = "Next item";
 "关闭" = "Close";
 "已锁定窗口，向下滚动" = "Window locked. Scroll down";
-"新视窗" = "New Window";
 "详细预览" = "Full preview";
 "后台采集间隔" = "Background polling interval";
 "识别语言" = "Text recognition";

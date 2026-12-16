@@ -302,14 +302,13 @@ import ClipStageStore
     rows.removeAll()
     list.show([])
     workspace.files.clear()
-    workspace.photo.image = nil
+    workspace.releaseImagePreviews()
     workspace.text.string = ""
     search.stringValue = ""
   }
   package func reload(ifChanged: Bool = false) {
     do {
-      let fresh = try store.activeClips(limit: limit)
-      let recordCount = try store.recordCount()
+      let (fresh, recordCount) = try store.snapshot(limit: limit)
       records.title = String(format: L("记录 %d 条"), recordCount)
       records.toolTip = String(format: L("记录 %d 条 · 最多 %d 天，超限提前清理"), recordCount, days)
       if ifChanged && rows == fresh { return }
@@ -347,7 +346,7 @@ import ClipStageStore
     let query = search.stringValue.localizedLowercase
     let result = rows.enumerated().compactMap { i, row -> ClipRow? in
       guard scope.matches(kind: row.kind, title: row.title, text: nil, query: ""),
-        query.isEmpty || searchIndex[i].localizedCaseInsensitiveContains(query) else { return nil }
+        query.isEmpty || searchIndex[i].contains(query) else { return nil }
       return row
     }
     let selected = mini == nil ? nil : current?.id

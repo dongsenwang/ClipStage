@@ -1,5 +1,6 @@
 // A persistent selection connects the history list to the preview and the two comparison slots.
 import AppKit
+import ImageIO
 import ClipStageKit
 import ClipStageStore
 
@@ -53,6 +54,104 @@ final class PreviewText: NSTextView {
   let text = PreviewText()
   let scroll = NSScrollView()
   let photo = NSImageView()
+  private let imagePreviews: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.countLimit = 12
+    cache.totalCostLimit = 24 * 1024 * 1024
+    return cache
+  }()
+  private var imagePreviewTask: Task<Void, Never>?
+  private var imagePreviewKey: String?
+
+  private func imageKey(_ row: ClipRow) -> String { row.id + ":" + row.fingerprint }
+
+  func cachedImagePreview(for row: ClipRow) -> NSImage? {
+    imagePreviews.object(forKey: imageKey(row) as NSString)
+  }
+
+  private func clearImagePreview() {
+    imagePreviewTask?.cancel()
+    imagePreviewTask = nil
+    imagePreviewKey = nil
+    photo.image = nil
+    photo.isHidden = true
+  }
+
+  func releaseImagePreviews() {
+    clearImagePreview()
+    imagePreviews.removeAllObjects()
+  }
+
+  private nonisolated static func decodePreview(
+    from load: @escaping @Sendable () -> CGImageSource?
+  ) async -> CGImage? {
+    let decoder = Task.detached(priority: .userInitiated) { () -> CGImage? in
+      guard !Task.isCancelled, let source = load() else { return nil }
+      return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceThumbnailMaxPixelSize: 2048,
+      ] as CFDictionary)
+    }
+    return await withTaskCancellationHandler {
+      await decoder.value
+    } onCancel: {
+      decoder.cancel()
+    }
+  }
+
+  private func showImagePreview(_ row: ClipRow) {
+    let key = imageKey(row)
+    guard key != imagePreviewKey else { return }
+    clearImagePreview()
+    scroll.isHidden = true
+    imagePreviewKey = key
+    photo.isHidden = false
+    if let cached = cachedImagePreview(for: row) {
+      photo.image = cached
+      return
+    }
+    let store = panel.store
+    let id = row.id
+    let fingerprint = row.fingerprint
+    let thumbPath = row.thumbPath
+    imagePreviewTask = Task { [weak self] in
+      if let thumbPath {
+        let thumb = await Self.decodePreview {
+          CGImageSourceCreateWithURL(URL(fileURLWithPath: thumbPath) as CFURL, nil)
+        }
+        guard !Task.isCancelled, self?.imagePreviewKey == key else { return }
+        if let thumb { self?.displayPreview(thumb) }
+      }
+      guard !Task.isCancelled else { return }
+      let data = try? await store.previewPNG(id: id, fingerprint: fingerprint)
+      guard !Task.isCancelled else { return }
+      let bitmap: CGImage?
+      if let data {
+        bitmap = await Self.decodePreview {
+          CGImageSourceCreateWithData(data as CFData, nil)
+        }
+      } else {
+        bitmap = nil
+      }
+      guard !Task.isCancelled, let self, imagePreviewKey == key else { return }
+      if let bitmap {
+        let image = displayPreview(bitmap)
+        imagePreviews.setObject(image, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+      } else if photo.image == nil, let current = panel.current, imageKey(current) == key {
+        photo.isHidden = true
+        showTextPreview(current)
+      }
+    }
+  }
+
+  @discardableResult private func displayPreview(_ bitmap: CGImage) -> NSImage {
+    let image = NSImage(cgImage: bitmap, size: .zero)
+    photo.image = image
+    panel.mini?.refresh()
+    return image
+  }
   let files = FilePreview(frame: .zero)
   let hint = caption("", 14, .medium)
   let subhint = caption("", 12)
@@ -283,6 +382,28 @@ final class PreviewText: NSTextView {
       startPair(row)
     }
   }
+  private func showTextPreview(_ row: ClipRow) {
+    let value = row.text ?? row.title
+    let style = NSMutableParagraphStyle()
+    style.lineSpacing = row.codeStyle ? 3 : 4
+    text.textStorage?.setAttributedString(
+      .init(
+        string: value,
+        attributes: [
+          .font: row.codeStyle
+            ? NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+            : NSFont.systemFont(ofSize: 13.5),
+          .foregroundColor: NSColor.labelColor,
+          .paragraphStyle: style,
+        ]))
+    if row.isLink, let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+      text.textStorage?.addAttribute(.link, value: url, range: NSRange(location: 0, length: value.utf16.count))
+    }
+    scroll.isHidden = false
+    text.scrollToBeginningOfDocument(nil)
+    count.stringValue = String(format: L("%d 个字符"), value.count)
+  }
+
   func update() {
     defer { panel.mini?.refresh(); panel.syncQuickLook() }
     if let a = first, !panel.rows.contains(where: { $0.id == a.id }) { first = nil }
@@ -315,11 +436,10 @@ final class PreviewText: NSTextView {
     compare.setAccessibilityLabel(compare.title)
     compare.toolTip = (first?.title ?? L("选择对比项")) + "  ⌘⇧C"
     compare.isEnabled = !empty && first?.id != row?.id
-    scroll.isHidden = true
+    if row?.kind != "image" || imagePreviewKey == nil { scroll.isHidden = true }
     files.isHidden = row?.kind != "files"
     if files.isHidden { files.clear() }
-    photo.isHidden = true
-    photo.image = nil
+    if row?.kind != "image" { clearImagePreview() }
     let filtered = !panel.search.stringValue.isEmpty || panel.filters.selectedSegment != 0
     resetFilters.isHidden = !filtered || !panel.list.rows.isEmpty
     hint.stringValue = L(panel.rows.isEmpty && !filtered ? "剪贴板历史为空" : "没有匹配的内容")
@@ -354,33 +474,11 @@ final class PreviewText: NSTextView {
     if row.kind == "files" {
       text.string = ""
       files.display(row, assets: (try? panel.store.assets(for: row.id)) ?? [])
-    } else if row.kind == "image",
-      let image = row.thumbPath.flatMap({ NSImage(contentsOfFile: $0) })
-        ?? (try? panel.store.assets(for: row.id))?.first(where: { $0.0.hasSuffix("public.png") })
-        .flatMap({ NSImage(data: $0.1) })
-    {
-      photo.image = image
-      photo.isHidden = false
+    } else if row.kind == "image" {
+      showImagePreview(row)
       count.stringValue = row.title
     } else {
-      let style = NSMutableParagraphStyle()
-      style.lineSpacing = row.codeStyle ? 3 : 4
-      text.textStorage?.setAttributedString(
-        .init(
-          string: value,
-          attributes: [
-            .font: row.codeStyle
-              ? NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
-              : NSFont.systemFont(ofSize: 13.5),
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: style,
-          ]))
-      if row.isLink, let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-        text.textStorage?.addAttribute(.link, value: url, range: NSRange(location: 0, length: value.utf16.count))
-      }
-      scroll.isHidden = false
-      text.scrollToBeginningOfDocument(nil)
-      count.stringValue = String(format: L("%d 个字符"), value.count)
+      showTextPreview(row)
     }
     if row.kind == "files" {
       count.stringValue = String(format: L("%d 个文件"), value.split(separator: "\n").count)

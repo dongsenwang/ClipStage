@@ -33,15 +33,10 @@ func checkStorageGuard() throws {
     let active = try store.activeClips(limit: 100)
     check(active.first?.id == pin.id && active.first?.pinned == true && active.first?.deletedAt == nil,
           "淘汰保护最早置顶条目")
-    let candidates = ([pin] + rows).enumerated().map { index, row in
-        RetentionPolicy.Candidate(id: UUID(uuidString: row.id)!, createdAt: Date(timeIntervalSince1970: row.createdAt),
-            pinned: index == 0, lastCopiedAt: Date(timeIntervalSince1970: row.lastCopiedAt), sequence: Int64(index))
-    }
-    let reference = RetentionPolicy(activeCount: 1).decide(candidates)
     let records = try store.recordClips()
-    check(Set(active.map(\.id)) == Set(reference.tier.filter { $0.value == .active }.map { $0.key.uuidString })
-          && Set(records.map(\.id)) == Set(reference.tier.filter { $0.value == .record }.map { $0.key.uuidString }),
-          "SQL 与领域基准对拍活跃、置顶及记录淘汰")
+    check(active.map(\.id) == [pin.id, rows[41].id]
+          && Set(records.map(\.id)) == Set(rows[1...40].map(\.id)),
+          "保留策略保护置顶和最新活跃项，记录超额时淘汰最旧条目")
     store.limits.recordCount = 2
     try store.applyRetention(activeCount: 1)
     check(try store.recordCount() == 2, "可配置记录上限")

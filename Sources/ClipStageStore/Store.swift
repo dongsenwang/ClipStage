@@ -91,13 +91,32 @@ package final class Store {
 
     /// 置顶不占普通名额，最近复制的记录优先。
     package func activeClips(limit: Int) throws -> [ClipRow] {
+        try db.read { try Self.activeClips($0, limit: limit) }
+    }
+
+    package func snapshot(limit: Int) throws -> (active: [ClipRow], recordCount: Int) {
         try db.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT * FROM clip WHERE deletedAt IS NULL AND (pinned = 1 OR id IN (
-                    SELECT id FROM clip WHERE pinned = 0 AND deletedAt IS NULL
-                    ORDER BY lastCopiedAt DESC, rowid DESC LIMIT ?))
-                ORDER BY pinned DESC, lastCopiedAt DESC, rowid DESC
-                """, arguments: [max(0, limit)]).map(Self.decode)
+            (try Self.activeClips(db, limit: limit), try Self.recordCount(db))
+        }
+    }
+
+    private static func activeClips(_ db: Database, limit: Int) throws -> [ClipRow] {
+        try Row.fetchAll(db, sql: """
+            SELECT * FROM clip WHERE deletedAt IS NULL AND (pinned = 1 OR id IN (
+                SELECT id FROM clip WHERE pinned = 0 AND deletedAt IS NULL
+                ORDER BY lastCopiedAt DESC, rowid DESC LIMIT ?))
+            ORDER BY pinned DESC, lastCopiedAt DESC, rowid DESC
+            """, arguments: [max(0, limit)]).map(Self.decode)
+    }
+
+    package func previewPNG(id: String, fingerprint: String) async throws -> Data? {
+        try await db.read { db in
+            try Data.fetchOne(db, sql: """
+                SELECT asset.data FROM asset JOIN clip ON clip.id = asset.clipId
+                WHERE clip.id = ? AND clip.fingerprint = ?
+                  AND (asset.type = 'public.png' OR asset.type GLOB '*:public.png')
+                ORDER BY length(asset.type), asset.type LIMIT 1
+                """, arguments: [id, fingerprint])
         }
     }
 
@@ -304,7 +323,11 @@ package final class Store {
 
 extension Store {
     package func recordCount() throws -> Int {
-        try db.read { try Int.fetchOne($0,sql:"SELECT COUNT(*) FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0") ?? 0 }
+        try db.read { try Self.recordCount($0) }
+    }
+
+    private static func recordCount(_ db: Database) throws -> Int {
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0") ?? 0
     }
 }
 extension Store {

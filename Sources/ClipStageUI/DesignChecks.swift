@@ -341,10 +341,39 @@ extension MainPanel {
     cg.setFillColor(NSColor.systemMint.cgColor)
     cg.fill(.init(x: 2100, y: 320, width: 1450, height: 1520))
     guard let image = cg.makeImage() else { throw CocoaError(.fileReadUnknown) }
-    _ = try ClipPayload.image(image).save(store, source: "app.ClipStage")
+    let imageRow = try ClipPayload.image(image).save(store, source: "app.ClipStage")
     reload()
+    try waitForDesignState("decoded main preview") {
+      workspace.cachedImagePreview(for: imageRow) != nil
+    }
+    guard let previewImage = workspace.photo.image,
+          previewImage === workspace.cachedImagePreview(for: imageRow), previewImage.size.width <= 2048
+    else { throw CocoaError(.fileReadUnknown) }
+    workspace.update()
+    guard workspace.photo.image === previewImage else { throw CocoaError(.fileReadUnknown) }
+    search.stringValue = "no-image-cache-result"
+    filter()
+    guard workspace.photo.image == nil, workspace.cachedImagePreview(for: imageRow) === previewImage
+    else { throw CocoaError(.fileReadUnknown) }
+    search.stringValue = ""
+    filter()
+    guard workspace.photo.image === previewImage else { throw CocoaError(.fileReadUnknown) }
+    close()
+    guard workspace.photo.image == nil, workspace.cachedImagePreview(for: imageRow) == nil
+    else { print("FAIL cache release on close"); throw CocoaError(.fileReadUnknown) }
+    toggle()
+    search.stringValue = "no-image-cache-result"
+    filter()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+    guard workspace.photo.image == nil, workspace.cachedImagePreview(for: imageRow) == nil
+    else { print("FAIL stale image update"); throw CocoaError(.fileReadUnknown) }
+    search.stringValue = ""
+    filter()
+    try waitForDesignState("decoded preview after reopen") {
+      workspace.cachedImagePreview(for: imageRow) != nil
+    }
+    print("PASS asynchronous image preview, cache reuse, cancellation and release on close")
     try render(self, "image")
-    guard workspace.photo.image != nil else { throw CocoaError(.fileReadUnknown) }
     let centerPoint = NSPoint(x: workspace.photo.frame.midX, y: workspace.photo.frame.midY)
     guard
       workspace.hitTest(workspace.convert(centerPoint, to: workspace.superview)) === workspace.photo
