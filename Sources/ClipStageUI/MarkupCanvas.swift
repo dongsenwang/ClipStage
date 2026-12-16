@@ -2,13 +2,15 @@
 import AppKit
 
 @MainActor final class MarkupCanvas: NSView {
-  enum Mode: Int, CaseIterable { case box, oval, sticker, arrow, pen, mosaic, text }
+  enum Mode: Int, CaseIterable { case box, oval, sticker, arrow, pen, mosaic, text, counter, spotlight }
   struct Edit {
     let mode: Mode
     var points: [CGPoint]
     let color: NSColor
     let weight: CGFloat
     var label = ""
+    var ordinal: Int?
+    var feather: CGFloat? = 0
   }
   let original: CGImage
   var mode = Mode.box
@@ -19,7 +21,13 @@ import AppKit
   private var undone: [Edit] = []
   var canUndo: Bool { draft != nil || !edits.isEmpty }
   var canRedo: Bool { draft == nil && !undone.isEmpty }
+  private var counterSeed = 1
   private func commit(_ edit: Edit) {
+    var edit = edit
+    if edit.mode == .counter {
+      edit.ordinal = counterSeed
+      counterSeed += 1
+    }
     undone.removeAll()
     edits.append(edit)
     needsDisplay = true
@@ -52,6 +60,7 @@ import AppKit
       edit.label = input.stringValue
     } else {
       draft = edit
+      needsDisplay = true
       return
     }
     commit(edit)
@@ -78,6 +87,7 @@ import AppKit
       return
     }
     switch edit.mode {
+    case .counter: break
     case .pen:
       guard edit.points.contains(where: { hypot($0.x - start.x, $0.y - start.y) >= 1 }) else {
         return
@@ -112,13 +122,55 @@ import AppKit
   }
   override func draw(_ dirtyRect: NSRect) {
     bitmap.draw(in: bounds)
-    for edit in edits + (draft.map { [$0] } ?? []) {
+    // NSView and flattened() both use the unflipped source-pixel coordinate space.
+    let layers = edits + (draft.map { [$0] } ?? [])
+    var holes: CGPath?
+    for focus in layers where focus.mode == .spotlight {
+      guard let a = focus.points.first, let b = focus.points.last else { continue }
+      let rect = CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y).standardized.intersection(bounds)
+      guard !rect.isEmpty else { continue }
+      let oval = CGPath(ellipseIn: rect, transform: nil)
+      // Union first so even-odd filling doesn't shade the intersection of two holes.
+      holes = holes?.union(oval) ?? oval
+    }
+    if let holes {
+      NSGraphicsContext.saveGraphicsState()
+      let shade = NSBezierPath(rect: bounds)
+      shade.windingRule = .evenOdd
+      shade.append(NSBezierPath(cgPath: holes))
+      NSColor.black.withAlphaComponent(0.60).setFill()
+      shade.fill()
+      NSGraphicsContext.restoreGraphicsState()
+    }
+    for edit in layers {
       guard let a = edit.points.first, let b = edit.points.last else { continue }
       let rect = CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y).standardized
         .intersection(bounds)
       let path: NSBezierPath
       edit.color.setStroke()
       switch edit.mode {
+      case .spotlight:
+        guard !rect.isEmpty else { continue }
+        let rim = NSBezierPath(ovalIn: rect)
+        rim.lineWidth = max(1, edit.weight / 2)
+        rim.stroke()
+        continue
+      case .counter:
+        let number = String(edit.ordinal ?? counterSeed)
+        let rgb = edit.color.usingColorSpace(.sRGB) ?? .black
+        let light = rgb.redComponent * 0.299 + rgb.greenComponent * 0.587 + rgb.blueComponent * 0.114
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: NSFont.monospacedDigitSystemFont(ofSize: edit.weight * 5, weight: .bold),
+          .foregroundColor: light > 0.55 ? NSColor.black : NSColor.white,
+        ]
+        let size = number.size(withAttributes: attributes)
+        let radius = max(edit.weight * 5, size.width / 2 + edit.weight)
+        let badge = NSBezierPath(ovalIn: CGRect(x: b.x - radius, y: b.y - radius,
+                                               width: radius * 2, height: radius * 2))
+        edit.color.setFill()
+        badge.fill()
+        number.draw(at: CGPoint(x: b.x - size.width / 2, y: b.y - size.height / 2), withAttributes: attributes)
+        continue
       case .box: path = NSBezierPath(rect: rect)
       case .oval: path = NSBezierPath(ovalIn: rect)
       case .arrow, .pen:

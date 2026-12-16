@@ -232,6 +232,7 @@ extension MainPanel {
     editor.reselect = { reselected = true }
     editor.orderFrontRegardless()
     try render(editor, "editor")
+    try editor.verifyMarkupToolbar(render)
     guard SettingsWindow.keyLabel(49, " ") == "Space", SettingsWindow.keyLabel(122, nil) == "F1",
       SettingsWindow.keyLabel(123, nil) == "←"
     else { throw CocoaError(.fileReadUnknown) }
@@ -247,7 +248,24 @@ extension MainPanel {
         with: .leftMouseUp, location: .init(x: 100, y: 110), modifierFlags: [], timestamp: 0,
         windowNumber: editor.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
     else { throw CocoaError(.fileReadUnknown) }
-    for mode in [MarkupCanvas.Mode.box, .oval, .arrow, .pen, .mosaic] {
+    editor.canvas.mode = .counter
+    for _ in 0..<3 {
+      editor.canvas.mouseDown(with: down)
+      editor.canvas.mouseUp(with: up)
+    }
+    guard editor.canvas.edits.compactMap(\.ordinal) == [1,2,3] else { throw CocoaError(.fileReadUnknown) }
+    editor.canvas.undoEdit()
+    editor.canvas.redoEdit()
+    guard editor.canvas.edits.last?.ordinal == 3 else { throw CocoaError(.fileReadUnknown) }
+    editor.canvas.undoEdit()
+    editor.canvas.mouseDown(with: down)
+    editor.canvas.mouseUp(with: up)
+    guard editor.canvas.edits.compactMap(\.ordinal) == [1,2,4], !editor.canvas.canRedo
+    else { throw CocoaError(.fileReadUnknown) }
+    editor.canvas.edits.removeAll()
+    try verifySpotlight()
+    print("PASS counter ordinals and spotlight pixels")
+    for mode in [MarkupCanvas.Mode.box, .oval, .arrow, .pen, .mosaic, .spotlight] {
       editor.canvas.mode = mode
       editor.canvas.mouseDown(with: down)
       editor.canvas.mouseUp(with: up)
@@ -641,5 +659,68 @@ extension MainPanel {
     appearance = nil
     workspace.choose()
     print("PASS synthetic multi-item search, empty result, file list, A/B selection")
+  }
+}
+
+extension CaptureEditor {
+  func verifyMarkupToolbar(_ render: (NSWindow, String) throws -> Void) throws {
+    guard let root = contentView, tools.count == MarkupCanvas.Mode.allCases.count,
+          tools.count == Self.labels.count, tools.count == Self.icons.count,
+          tools.allSatisfy({ $0.image != nil }), segments.count == 3 else { throw CocoaError(.fileReadUnknown) }
+    let saved = frame
+    defer { setFrame(saved, display: true); refresh() }
+    for width: CGFloat in [750, 880] {
+      setContentSize(.init(width: width, height: root.bounds.height))
+      refresh()
+      root.layoutSubtreeIfNeeded()
+      let rects = segments.map { $0.convert($0.bounds, to: root) }
+      let buttons = segments.flatMap { $0.arrangedSubviews }.filter { !$0.isHidden }
+      let frames = buttons.map { $0.convert($0.alignmentRect(forFrame: $0.bounds), to: root) }
+      guard segments.allSatisfy({ $0.spacing == 3 }),
+            tools[0].convert(tools[0].bounds, to: root).minX >= 78,
+            rects[0].maxX <= rects[1].minX, rects[1].maxX <= rects[2].minX,
+            rects[2].maxX <= root.bounds.width - 11,
+            zip(frames, frames.dropFirst()).allSatisfy({ $0.maxX <= $1.minX }),
+            tools.allSatisfy({ !$0.isHidden && $0.alignmentRect(forFrame: $0.bounds).width == 28 }),
+            !longButton.isHidden, overflow.isHidden == (width == 880),
+            width == 880 ? overflowMenu().items.isEmpty :
+              (longButton.alignmentRect(forFrame: longButton.bounds).width == 28 && Set(overflowMenu().items.map(\.title)) == [L("分享"), L("翻译")])
+      else { print("FAIL toolbar", width, rects, frames); throw CocoaError(.fileReadUnknown) }
+      try render(self, "editor-\(Int(width))")
+    }
+    let still = CaptureEditor(canvas.original, region: region, allowScroll: false, board: board, defaults: defaults)
+    still.setContentSize(.init(width: 750, height: 300))
+    still.refresh()
+    still.contentView?.layoutSubtreeIfNeeded()
+    guard still.longButton.isHidden, still.segments[1].bounds.width == 28,
+          still.overflowMenu().items.count == 2 else { throw CocoaError(.fileReadUnknown) }
+    print("PASS 750/880 editor toolbar and overflow")
+  }
+}
+
+@MainActor private func verifySpotlight() throws {
+  guard let ctx = CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { throw CocoaError(.fileReadUnknown) }
+  ctx.setFillColor(gray: 1, alpha: 1)
+  ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
+  guard let image = ctx.makeImage() else { throw CocoaError(.fileReadUnknown) }
+  let view = MarkupCanvas(image)
+  view.edits = [
+    .init(mode: .box, points: [.init(x: 15, y: 10), .init(x: 40, y: 65)], color: .red, weight: 6),
+    .init(mode: .spotlight, points: [.init(x: 50, y: 10), .init(x: 110, y: 50)], color: .red, weight: 2),
+    .init(mode: .spotlight, points: [.init(x: 70, y: 10), .init(x: 130, y: 50)], color: .red, weight: 2),
+  ]
+  let output = NSBitmapImageRep(cgImage: try view.flattened())
+  guard !view.isFlipped, let snapshot = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+  else { throw CocoaError(.fileReadUnknown) }
+  view.cacheDisplay(in: view.bounds, to: snapshot)
+  for bitmap in [output, snapshot] {
+    func red(_ x: Int, _ y: Int) -> CGFloat {
+      bitmap.colorAt(x: x * bitmap.pixelsWide / 160, y: y * bitmap.pixelsHigh / 120)?
+        .usingColorSpace(.sRGB)?.redComponent ?? -1
+    }
+    guard red(15, 90) > 0.85, red(90, 90) > 0.9, (0.3...0.55).contains(red(90, 30))
+    else { print("FAIL spotlight", red(15,90), red(90,90), red(90,30)); throw CocoaError(.fileReadUnknown) }
   }
 }

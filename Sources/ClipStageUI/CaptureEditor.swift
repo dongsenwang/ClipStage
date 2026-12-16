@@ -5,7 +5,51 @@ import NaturalLanguage
 import Translation
 import Vision
 
-@MainActor final class CaptureEditor: NSPanel {
+@MainActor final class CaptureEditor: NSPanel, NSWindowDelegate {
+  static let labels = ["矩形", "椭圆", "表情", "箭头", "画笔", "马赛克", "文字", "步骤编号", "聚光灯"]
+  static let icons = ["rectangle", "circle", "face.smiling", "arrow.up.right", "pencil",
+    "checkerboard.rectangle", "textformat", "number.circle",
+    NSImage(systemSymbolName: "spotlight", accessibilityDescription: nil) == nil ? "circle.lefthalf.filled" : "spotlight"]
+  private let allowScroll: Bool
+  private(set) var segments = [NSStackView]()
+  private var collapsible = [Button]()
+  private lazy var compactWidth = longButton.widthAnchor.constraint(equalToConstant: 28)
+  lazy var overflow: Button = tool("ellipsis.circle", "更多操作") { [weak self] in
+    guard let self else { return }
+    overflowMenu().popUp(positioning: nil, at: .init(x: 0, y: overflow.bounds.maxY), in: overflow)
+  }
+  func overflowMenu() -> NSMenu {
+    let menu = NSMenu()
+    for button in collapsible where button.isHidden {
+      let item = menu.addItem(withTitle: L(button.languageKey), action: #selector(runCommand(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = button
+    }
+    return menu
+  }
+  @objc private func runCommand(_ item: NSMenuItem) {
+    guard let button = item.representedObject as? Button, button.isEnabled else { return }
+    button.run()
+  }
+  func windowDidResize(_ notification: Notification) { updateToolbar() }
+  private func updateToolbar() {
+    guard let root = contentView, !segments.isEmpty else { return }
+    let compact = root.bounds.width < 860
+    longButton.isHidden = !allowScroll
+    longButton.setAccessibilityElement(allowScroll)
+    longButton.setAccessibilityLabel(L("滚动长图"))
+    longButton.isBordered = !compact
+    longButton.imagePosition = compact ? .imageOnly : .imageLeading
+    longButton.title = compact ? "" : L("滚动长图")
+    compactWidth.isActive = compact && allowScroll
+    let fold = root.bounds.width < (allowScroll ? 790 : 760)
+    for button in collapsible {
+      button.isHidden = fold
+      button.setAccessibilityElement(!fold)
+    }
+    overflow.isHidden = !fold
+    overflow.setAccessibilityElement(fold)
+  }
   override var canBecomeKey: Bool { true }
   let canvas: MarkupCanvas
   let scroll = NSScrollView()
@@ -24,6 +68,7 @@ import Vision
   let board: NSPasteboard
   let defaults: UserDefaults
   init(_ image: CGImage, region: CGRect, allowScroll: Bool, board: NSPasteboard, defaults: UserDefaults = .standard) {
+    self.allowScroll = allowScroll
     self.board = board
     self.defaults = defaults
     self.region = region
@@ -64,14 +109,9 @@ import Vision
     scroll.minMagnification = 0.02
     scroll.maxMagnification = 8
     scroll.backgroundColor = .underPageBackgroundColor
-    let labels = ["矩形", "椭圆", "表情", "箭头", "画笔", "马赛克", "文字"]
-    let icons = [
-      "rectangle", "circle", "face.smiling", "arrow.up.right", "pencil", "checkerboard.rectangle",
-      "textformat",
-    ]
     for mode in MarkupCanvas.Mode.allCases {
       let i = mode.rawValue
-      tools.append(tool(icons[i], labels[i]) { [weak self] in self?.select(mode) })
+      tools.append(tool(Self.icons[i], Self.labels[i]) { [weak self] in self?.select(mode) })
     }
     let color = NSColorWell()
     color.color = canvas.ink
@@ -89,18 +129,23 @@ import Vision
     let translate = tool("character.bubble", "翻译") { [weak self] in self?.recognize(true) }
     let confirm = Button("完成") { [weak self] in self?.accept(false) }
     confirm.primaryStyle()
+    confirm.setAccessibilityLabel(L("完成"))
     let inset = NSView()
     inset.widthAnchor.constraint(equalToConstant: 66).isActive = true
     longButton.isHidden = !allowScroll
     longButton.image = NSImage(
       systemSymbolName: "arrow.up.and.down.square", accessibilityDescription: L("滚动长图"))
-    longButton.imagePosition = .imageLeading
-    let bar = stack(
-      [inset] + tools + [
-        color, undoButton, redoButton, flexibleGap(), toolbarDivider(), recognize, translate,
-        longButton, flexibleGap(), toolbarDivider(), save, pin, shareButton,
-        confirm,
-      ])
+    longButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+    collapsible = [shareButton, translate]
+    segments = [
+      stack([inset] + tools + [color, undoButton, redoButton]),
+      stack([recognize, translate, longButton]),
+      stack([save, pin, shareButton, overflow, confirm]),
+    ]
+    for segment in segments { segment.spacing = 3 }
+    let bar = stack([segments[0], flexibleGap(), toolbarDivider(), segments[1],
+                     flexibleGap(), toolbarDivider(), segments[2]])
+    delegate = self
     bar.spacing = 3
     bar.heightAnchor.constraint(equalToConstant: 40).isActive = true
     let zoom = stack([
@@ -134,6 +179,7 @@ import Vision
     super.close()
   }
   func refresh() {
+    updateToolbar()
     reselectButton.isHidden = reselect == nil
     reselectButton.isEnabled = canvas.edits.isEmpty
     reselectButton.toolTip = L("撤销所有标注后可重新选区")
@@ -235,8 +281,9 @@ import Vision
   func share() {
     do {
       let image = NSImage(cgImage: try canvas.flattened(), size: .zero)
+      let anchor = shareButton.isHidden ? overflow : shareButton
       NSSharingServicePicker(items: [image]).show(
-        relativeTo: shareButton.bounds, of: shareButton, preferredEdge: .minY)
+        relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     } catch { report(error) }
   }
   private var recognition: Task<Void, Never>?

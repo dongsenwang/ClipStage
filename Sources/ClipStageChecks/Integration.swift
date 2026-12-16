@@ -297,6 +297,12 @@ import ClipStageStore
     return object.data(forType: type)
   }
   prefs.set(1, forKey: "assetLimitMiB")
+  let fileWithText = item("file:///sample/image.jpg", .fileURL)
+  fileWithText.setString(String(repeating: "a", count: StorageLimits.mib + 1), forType: .string)
+  publish([fileWithText])
+  check(reads == 1 && results.last?.text == "/sample/image.jpg", "有效文件 URL 不读取同项超大文本")
+  results.removeLast()
+  reads = 0
   let oversize = item(String(repeating: "b", count: StorageLimits.mib + 1))
   oversize.setData(imageBytes, forType: .png)
   publish([oversize])

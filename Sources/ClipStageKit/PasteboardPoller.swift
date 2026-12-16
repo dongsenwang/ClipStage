@@ -146,7 +146,11 @@ extension ClipStageCore.ClipPayload {
         do {
             for (i, item) in items.enumerated() {
                 if !word, enabled.contains("public.file-url"), let bytes = try read(item, .fileURL) {
-                    snapshot[i].file = bytes
+                    if bytes.count <= 65536, let value = String(data: bytes, encoding: .utf8), let url = URL(string: value),
+                       url.isFileURL, (url.host ?? "").isEmpty || url.host == "localhost" {
+                        snapshot[i].file = bytes
+                        continue
+                    }
                 }
                 if enabled.contains("public.utf8-plain-text") || !patterns.isEmpty {
                     snapshot[i].plain = try read(item, .string)
