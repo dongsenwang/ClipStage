@@ -127,6 +127,7 @@ import ClipStageKit
     table.selectionHighlightStyle = .none
     table.setAccessibilityIdentifier("clips.list")
     table.setAccessibilityLabel(L("剪贴板历史"))
+    table.setAccessibilityHelp(L("拖动可导出选中的条目"))
     table.intercellSpacing = .init(width: 0, height: 2)
     table.backgroundColor = .clear
     drawsBackground = false
@@ -200,7 +201,6 @@ final class HistoryTable: NSTableView {
     scrollRowToVisible(end)
   }
   // Use the initiating event, not global modifier state left by the panel shortcut.
-  private(set) var dragAnchor: Int?
   private(set) var exporting = false
   func beganDragging() { plainMouseClick = false; exporting = true }
   func endedDragging() { exporting = false }
@@ -218,8 +218,7 @@ final class HistoryTable: NSTableView {
     plainMouseClick = numberOfSelectedRows <= 1 &&
       event.type == .leftMouseDown
       && event.modifierFlags.intersection([.control, .command, .option, .shift]).isEmpty
-    dragAnchor = row(at: convert(event.locationInWindow, from: nil))
-    defer { plainMouseClick = false; dragAnchor = nil }
+    defer { plainMouseClick = false }
     super.mouseDown(with: event)
   }
 
@@ -245,17 +244,17 @@ private final class DragSource: NSTableViewDiffableDataSource<Int, String> {
   weak var owner: HistoryListView?
   @MainActor @objc func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     guard let owner, let id = itemIdentifier(forRow: row),
-          owner.table.numberOfSelectedRows <= 1 || (owner.table.dragAnchor ?? tableView.selectedRow) == row,
           let clip = owner.rows.first(where: { $0.id == id }) else { return nil }
     let item = NSPasteboardItem()
     let data = owner.assets(id)
     switch clip.kind {
     case "image":
       guard let png = data.first(where: { $0.0.hasSuffix("public.png") }),
-            item.setData(png.1, forType: .png) else { return nil }
+            let url = try? PNGExport.materialize(png.1),
+            item.setData(png.1, forType: .png),
+            item.setString(url.absoluteString, forType: .fileURL) else { return nil }
     case "files":
-      let urls = data.filter { $0.0.hasSuffix("public.file-url") }.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
-      guard let file = urls.first(where: { $0.0 == "public.file-url" }) ?? urls.first,
+      guard let file = PasteboardWriter.fileURLs(data).first,
             item.setData(file.1, forType: .fileURL) else { return nil }
     default:
       guard let text = PasteboardWriter.plainText([data])?.first?.1 ?? clip.text.map({ Data($0.utf8) }),

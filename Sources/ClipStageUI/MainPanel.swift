@@ -166,9 +166,12 @@ import ClipStageStore
   }
 
   func copyOnly() {
-    guard let row = list.selected else { return }
+    let rows = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
+    guard !rows.isEmpty else { return }
     do {
-      guard PasteboardWriter.write(try store.assets(for: row.id), to: poller.board) else {
+      let steps = try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) })
+      let assets = steps.count > 1 ? PasteboardWriter.combined(steps) : steps[0]
+      guard PasteboardWriter.write(assets, to: poller.board) else {
         throw CocoaError(.fileWriteUnknown)
       }
       close()
@@ -514,7 +517,7 @@ import ClipStageStore
         guard let text = PasteboardWriter.plainText(clips) else { NSSound.beep(); return }
         steps = [text]
       } else {
-        steps = PasteboardWriter.batch(clips)
+        steps = try PasteboardWriter.batch(clips)
       }
       #if STORE_BUILD
         let automatic = false

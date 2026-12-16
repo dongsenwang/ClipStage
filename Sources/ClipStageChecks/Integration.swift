@@ -42,12 +42,12 @@ import ClipStageStore
   do {
     let one = [("public.utf8-plain-text", Data("一".utf8))]
     let link = [("public.utf8-plain-text", Data("https://example.org".utf8))]
-    let merged = PasteboardWriter.batch([link, one])
+    let merged = try PasteboardWriter.batch([link, one])
     check(merged.count == 1 && PasteboardWriter.write(merged[0], to: board)
       && board.string(forType: .string) == "https://example.org\n一"
       && board.types?.contains(PasteboardPoller.marker) == true, "批量文本链接按列表顺序合并并标记")
     let urls = ["file:///b", "file:///a", "file:///c"]
-    let fileBatch = PasteboardWriter.batch([[("1:public.file-url", Data(urls[1].utf8)),
+    let fileBatch = try PasteboardWriter.batch([[("1:public.file-url", Data(urls[1].utf8)),
       ("public.file-url", Data(urls[0].utf8))], [("public.file-url", Data(urls[2].utf8))]])
     check(fileBatch.count == 1 && PasteboardWriter.write(fileBatch[0], to: board)
       && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == urls, "批量文件重新编号并保序")
@@ -58,7 +58,25 @@ import ClipStageStore
       && board.types?.contains(.rtf) == false && board.types?.contains(PasteboardPoller.marker) == true,
       "纯文本多选去格式并附来源标记")
     check(PasteboardWriter.plainText([one, image]) == nil, "无文字时不部分覆盖剪贴板")
-    let steps = PasteboardWriter.batch([image, one, image])
+    let multi = try PasteboardWriter.batch([image, image])
+    check(multi.count == 1 && PasteboardWriter.write(multi[0], to: board), "多图一次写入")
+    let exported = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } ?? []
+    check(exported.count == 2 && Set(exported).count == 2, "重复图片导出路径独立")
+    check(try exported.allSatisfy { try Data(contentsOf: $0) == image[0].1 }, "临时 PNG 字节完整")
+    func permissions(_ url: URL) throws -> Int? {
+      try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+    }
+    check(try exported.count == 2 && exported.allSatisfy {
+      try permissions($0) == 0o600 && permissions($0.deletingLastPathComponent()) == 0o700
+    }, "私有目录与导出文件权限")
+    let mixedMedia = try PasteboardWriter.batch([[("public.file-url", Data(urls[0].utf8))], image,
+      [("public.file-url", Data(urls[1].utf8))]])
+    check(mixedMedia.count == 1 && PasteboardWriter.write(mixedMedia[0], to: board), "图片文件一次写入")
+    let ordered = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } ?? []
+    check(ordered.count == 3 && ordered.first == urls[0] && ordered.last == urls[1] &&
+      URL(string: ordered[1])?.pathExtension == "png", "混合文件按选区顺序")
+    check(try PasteboardWriter.batch([image]).first?.first?.0 == "public.png", "单图保留 PNG")
+    let steps = try PasteboardWriter.batch([image, one, image])
     check(steps.count == 3 && steps[1].first?.1 == one.first?.1 && steps.allSatisfy {
       PasteboardWriter.write($0, to: board) && board.types?.contains(PasteboardPoller.marker) == true
     }, "批量混合逐项标记")

@@ -68,7 +68,14 @@ extension PasteboardWriter {
         return [(NSPasteboard.PasteboardType.string.rawValue, Data(lines.joined(separator: "\n").utf8))]
     }
 
-    package static func batch(_ clips: [Assets]) -> [Assets] {
+    package static func fileURLs(_ assets: Assets) -> Assets {
+        assets.filter { key, bytes in
+            guard split(key).1 == .fileURL, let raw = String(data: bytes, encoding: .utf8), let url = URL(string: raw) else { return false }
+            return url.isFileURL && !url.path.isEmpty && ((url.host ?? "").isEmpty || url.host == "localhost")
+        }.sorted { split($0.0).0 < split($1.0).0 }
+    }
+
+    package static func batch(_ clips: [Assets]) throws -> [Assets] {
         guard clips.count > 1 else { return clips }
         let all = combined(clips)
         if all.allSatisfy({ split($0.0).1 == .string }) {
@@ -77,7 +84,23 @@ extension PasteboardWriter {
                 return [[(NSPasteboard.PasteboardType.string.rawValue, Data(lines.joined(separator: "\n").utf8))]]
             }
         }
-        if all.allSatisfy({ split($0.0).1 == .fileURL }) { return [all] }
+        let media = clips.map { clip -> Assets? in
+            let files = fileURLs(clip)
+            if !files.isEmpty && clip.allSatisfy({ split($0.0).1 == .fileURL }) {
+                return files.count == clip.count ? files : nil
+            }
+            let png = clip.filter { split($0.0).1 == .png }.sorted { split($0.0).0 < split($1.0).0 }
+            return png.isEmpty ? nil : png
+        }
+        if media.allSatisfy({ $0 != nil }) {
+            let urls = try media.compactMap { $0 }.flatMap { clip in
+                try clip.map { key, bytes in
+                    if split(key).1 == .fileURL { return bytes }
+                    return Data(try PNGExport.materialize(bytes).absoluteString.utf8)
+                }
+            }
+            return [urls.enumerated().map { ("\($0.offset):public.file-url", $0.element) }]
+        }
         return clips
     }
 }

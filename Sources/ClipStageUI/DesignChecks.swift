@@ -157,7 +157,7 @@ extension MainPanel {
       list.table.dataSource?.tableView?(list.table, pasteboardWriterForRow: index) as? NSPasteboardItem
     }
     guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" }),
-          dragItem(pictureIndex)?.types == [.png], NSPasteboard.general.changeCount == generalBeforeDrag
+          Set(dragItem(pictureIndex)?.types ?? []) == [.png, .fileURL], NSPasteboard.general.changeCount == generalBeforeDrag
     else { print("FAIL image drag"); throw CocoaError(.fileReadUnknown) }
     let area = CGRect(x: -1200, y: 40, width: 1100, height: 800)
     let outside = CGRect(x: 3000, y: -300, width: 1800, height: 500)
@@ -402,6 +402,7 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     try "ClipStage sample notes".write(to: fixtures[1], atomically: true, encoding: .utf8)
+    _ = try ClipPayload.image(image).save(store, source: "synthetic")
     let samples = [
       ("Color", "#12ABEF"),
       ("Terminal", "swift build -c release --product ClipStage"),
@@ -440,9 +441,12 @@ extension MainPanel {
           dragItem(fileIndex)?.types == [.fileURL], dragItem(colorIndex)?.types == [.string],
           dragItem(colorIndex)?.string(forType: .string) == "#12ABEF",
           NSPasteboard.general.changeCount == generationBefore else { print("FAIL drag"); throw CocoaError(.fileReadUnknown) }
-    let pair = IndexSet([fileIndex, colorIndex])
+    guard let imageIndex = list.rows.firstIndex(where: { $0.kind == "image" }) else { throw CocoaError(.fileReadUnknown) }
+    let pair = IndexSet([fileIndex, colorIndex, imageIndex])
     list.table.selectRowIndexes(pair, byExtendingSelection: false)
-    guard pair.compactMap({ dragItem($0) }).count == 1, list.table.selectedRowIndexes == pair,
+    guard pair.compactMap({ dragItem($0) }).count == 3, list.table.selectedRowIndexes == pair,
+          Set(dragItem(imageIndex)?.types ?? []) == [.png, .fileURL],
+          NSPasteboard.general.changeCount == generationBefore,
           let link = list.rows.firstIndex(where: { $0.isLink }) else { throw CocoaError(.fileReadUnknown) }
     list.select(link)
     guard workspace.info.stringValue.contains("developer.apple.com"),

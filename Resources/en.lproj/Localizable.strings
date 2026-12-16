@@ -245,3 +245,4 @@
 "正在自动滚动" = "Auto-scrolling";
 "当前区域不可滚动或已到底部" = "Region cannot scroll or is at the bottom";
 "重叠不足，已减慢自动滚动" = "Low overlap. Auto-scroll slowed.";
+"拖动可导出选中的条目" = "Drag to export the selected items";
