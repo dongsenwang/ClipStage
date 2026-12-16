@@ -52,7 +52,7 @@ import Vision
   }
   override var canBecomeKey: Bool { true }
   let canvas: MarkupCanvas
-  let scroll = NSScrollView()
+  let scroll = MagnifyingScrollView()
   lazy var zoomControls = ZoomControls(scroll)
   var submit: (CGImage, Bool) -> Void = { _, _ in }
   var cancel: () -> Void = {}
@@ -196,9 +196,12 @@ import Vision
   }
   func fit() {
     let size = scroll.contentSize
-    scroll.magnification = max(
-      0.02, min(1, (size.width - 16) / canvas.frame.width, (size.height - 16) / canvas.frame.height)
+    let fit = max(
+      scroll.minMagnification,
+      min(1, (size.width - 16) / canvas.frame.width, (size.height - 16) / canvas.frame.height)
     )
+    scroll.fitScale = fit
+    zoomControls.setScale(fit)
     let clip = scroll.contentView
     clip.scroll(to: clip.constrainBoundsRect(clip.bounds).origin)
     scroll.reflectScrolledClipView(clip)
@@ -223,14 +226,7 @@ import Vision
     guard event.type == .keyDown, attachedSheet == nil, !(firstResponder is NSText) else { return false }
     let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
     let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-    if flags == .command || flags == [.command, .shift] {
-      switch key {
-      case "+", "=": zoomControls.multiply(1.25); return true
-      case "-", "_": zoomControls.multiply(0.8); return true
-      case "0" where flags == .command: zoomControls.setScale(1); return true
-      default: break
-      }
-    }
+    if zoomControls.handleKeyEquivalent(event) { return true }
     if flags.isEmpty {
       let codes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
       if let n = codes.firstIndex(of: event.keyCode).map({ $0 + 1 }) ?? Int(key),

@@ -241,7 +241,8 @@ import ClipStageStore
     filters.selectedSegment = 0
     poller.poll(source: Paster.captureTarget()?.bundleIdentifier)
     prepare()
-    reload()
+    reload(ifChanged: true)
+    if rows.isEmpty { workspace.update() }
     place(self)
     alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
     openingID = UUID()

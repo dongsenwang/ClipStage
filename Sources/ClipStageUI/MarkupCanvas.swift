@@ -10,7 +10,6 @@ import AppKit
     let weight: CGFloat
     var label = ""
     var ordinal: Int?
-    var feather: CGFloat? = 0
   }
   let original: CGImage
   var mode = Mode.box

@@ -41,6 +41,10 @@ import ClipStageKit
             setFrameOrigin(.init(x: screen.visibleFrame.maxX - frame.width - 18, y: screen.visibleFrame.minY + 18))
         }
         orderFrontRegardless()
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: message,
+            .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
         dismissal = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             self?.orderOut(nil)

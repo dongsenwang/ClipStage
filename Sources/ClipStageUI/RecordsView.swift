@@ -46,7 +46,7 @@ extension MainPanel {
           update()
         }
       }, flexibleGap(),
-      Button("完成") { [weak sheet] in if let sheet { sheet.sheetParent?.endSheet(sheet) } },
+      Button("完成") { [weak sheet] in if let sheet { sheet.sheetParent?.endSheet(sheet, returnCode: .OK) } },
     ])
     for v in bar.arrangedSubviews[1...2] { (v as? NSButton)?.contentTintColor = .systemRed }
     bar.spacing = 8

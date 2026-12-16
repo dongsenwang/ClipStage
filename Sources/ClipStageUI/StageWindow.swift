@@ -429,6 +429,9 @@ private final class Handle: NSView {
     scroll.alphaValue = slider.doubleValue / alphaValue
   }
   package override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if attachedSheet == nil, !(firstResponder is NSText), zoomControls?.handleKeyEquivalent(event) == true {
+      return true
+    }
     if event.modifierFlags.contains(.command) {
       switch event.keyCode {
       case 13:

@@ -12,9 +12,8 @@ private final class StageImage: NSImageView {
 }
 
 // Floating, detached and hover previews share one full-content renderer.
-@MainActor final class DetailScroll: NSScrollView {
+@MainActor final class DetailScroll: MagnifyingScrollView {
   let text = PreviewText()
-  private var fittedScale: CGFloat?
   private var adapting = false
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -25,7 +24,7 @@ private final class StageImage: NSImageView {
     guard !adapting, previous != newSize, newSize.width > 1, newSize.height > 1 else { return }
     adapting = true
     defer { adapting = false }
-    if let image = documentView as? StageImage, fittedScale != nil {
+    if let image = documentView as? StageImage, fitScale != nil {
       adaptImage(image, center: center, top: atTop)
     } else if let files = documentView as? FilePreview {
       files.setFrameSize(contentSize)
@@ -47,8 +46,8 @@ private final class StageImage: NSImageView {
     let fit = max(
       minMagnification,
       min(maxMagnification, long ? widthRatio : min(widthRatio, contentSize.height / size.height)))
-    let relative = fittedScale.map { magnification / $0 } ?? 1
-    fittedScale = fit
+    let relative = fitScale.map { magnification / $0 } ?? 1
+    fitScale = fit
     let scale = min(maxMagnification, max(minMagnification, fit * relative))
     let focal = center ?? CGPoint(x: size.width / 2, y: size.height / 2)
     setMagnification(scale, centeredAt: focal)

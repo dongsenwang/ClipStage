@@ -478,11 +478,25 @@ extension MainPanel {
     print("PASS image fits resize and preserves manual magnification")
     guard let zoom = layer.zoomControls else { throw CocoaError(.fileReadUnknown) }
     try zoom.verifyScale()
+    func stageZoomKey(_ key: String, flags: NSEvent.ModifierFlags = .command) throws {
+      guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: layer.windowNumber, context: nil, characters: key,
+        charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0),
+        layer.performKeyEquivalent(with: event)
+      else { print("FAIL stage zoom key", key); throw CocoaError(.fileReadUnknown) }
+    }
+    try stageZoomKey("+", flags: [.command, .shift])
+    guard abs(layer.scroll.magnification - 1.25) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+    try stageZoomKey("-")
+    guard abs(layer.scroll.magnification - 1) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+    try stageZoomKey("=")
+    try stageZoomKey("0")
+    guard layer.scroll.magnification == 1 else { throw CocoaError(.fileReadUnknown) }
     guard zoom.convert(zoom.bounds, to: nil).maxY <= layer.scroll.convert(layer.scroll.bounds, to: nil).minY + 1,
           zoom.convert(zoom.bounds, to: nil).maxY < center.minY else {
       print("FAIL overlapping stage controls"); throw CocoaError(.fileReadUnknown)
     }
-    print("PASS stage zoom sync and opacity separation")
+    print("PASS stage center zoom, live magnification sync, shortcuts and opacity separation")
     viewers.closeAll()
     toggleAbove()
     viewer = originalViewer
@@ -890,7 +904,12 @@ extension MainPanel {
       showRecords()
       if let sheet = attachedSheet {
         try render(sheet, "records")
-        endSheet(sheet)
+        let buttons = sheet.contentView?.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+        guard let done = buttons?.compactMap({ $0 as? Button }).first(where: {
+          $0.accessibilityIdentifier() == "action.完成"
+        }) else { throw CocoaError(.fileReadUnknown) }
+        done.performClick(nil)
+        try waitForDesignState("records sheet completion") { attachedSheet == nil }
       }
       reload()
     }
@@ -1248,14 +1267,37 @@ extension CaptureEditor {
 extension ZoomControls {
   func verifyScale() throws {
     guard let scroll, scroll.allowsMagnification else { throw CocoaError(.fileReadUnknown) }
+    let originalFit = scroll.fitScale
+    defer { scroll.fitScale = originalFit }
+    scroll.fitScale = 0.6
+    let floor = max(scroll.minMagnification, 0.2)
+    guard abs(slider.minValue - log2(floor)) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+    scroll.fitScale = 0.08
+    guard abs(exp2(slider.minValue) - max(scroll.minMagnification, 0.08)) < 0.001
+    else { throw CocoaError(.fileReadUnknown) }
     slider.doubleValue = -1
     slide()
     guard abs(scroll.magnification - 0.5) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+    setScale(2)
+    let before = scroll.contentView.bounds
+    slider.doubleValue = log2(2.5)
+    slide()
+    let after = scroll.contentView.bounds
+    guard abs(scroll.magnification - 2.5) < 0.001,
+          abs(before.midX - after.midX) < 2, abs(before.midY - after.midY) < 2
+    else { print("FAIL centered zoom", before, after); throw CocoaError(.fileReadUnknown) }
     scroll.magnification = 2
+    slider.doubleValue = 0
+    percent.title = ""
+    // Reproduce the synchronization callbacks after a live AppKit magnification update.
+    scroll.onMagnificationChanged?()
     guard abs(slider.doubleValue - 1) < 0.001, percent.title == "200%" else {
       print("FAIL zoom sync", slider.doubleValue, percent.title)
       throw CocoaError(.fileReadUnknown)
     }
+    slider.doubleValue = 0
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
+    guard abs(slider.doubleValue - 1) < 0.001 else { throw CocoaError(.fileReadUnknown) }
     NotificationCenter.default.post(name: Language.changed, object: nil)
     guard percent.title == "200%" else { throw CocoaError(.fileReadUnknown) }
     percent.run()
@@ -1370,6 +1412,12 @@ extension CaptureEditor {
   guard hud.mode == .manual, hud.listenerCount == 0,
         hud.selector.accessibilityIdentifier() == "hud.scrollMode",
         hud.status.accessibilityIdentifier() == "hud.status" else { throw CocoaError(.fileReadUnknown) }
+  hud.updateStatus(for: .uncertain, initialHeight: 300, height: 320, dimensions: "256 × 320")
+  guard hud.status.textColor == .systemOrange else { throw CocoaError(.fileReadUnknown) }
+  hud.updateStatus(for: .limit, initialHeight: 300, height: 320, dimensions: "256 × 320")
+  guard hud.status.stringValue == L("已达长度上限"), hud.status.textColor == .labelColor
+  else { print("FAIL scroll warning color reset"); throw CocoaError(.fileReadUnknown) }
+  hud.updateStatus(for: .advance(20), initialHeight: 300, height: 320, dimensions: "256 × 320")
   try render(hud, "hud-manual")
   hud.setMode(.auto)
   try render(hud, "hud-auto")

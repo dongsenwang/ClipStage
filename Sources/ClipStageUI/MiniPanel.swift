@@ -47,7 +47,6 @@ import ClipStageKit
     pasteButton.setAccessibilityHelp(L("粘贴当前条目"))
     let bar = stack([previous, position, next, pasteButton, above, expand])
     bar.spacing = 4
-    bar.frame = .init(x: 8, y: 6, width: 268, height: 30)
     addSubview(bar)
     bar.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([

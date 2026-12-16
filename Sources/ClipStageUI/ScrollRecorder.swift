@@ -4,6 +4,29 @@ import ClipStageKit
 import ClipStageCore
 
 @MainActor final class ScrollRecorder: NSPanel {
+  func updateStatus(for state: ScrollMatch.Result, initialHeight: Int, height: Int, dimensions: String) {
+    status.textColor = .labelColor
+    switch state {
+    case .advance:
+      status.stringValue = L("正在拼接") + "    " + dimensions
+    case .unchanged:
+      if mode == .awaitingPermission {
+        status.stringValue = L("等待辅助功能授权")
+      } else if mode == .auto {
+        status.stringValue = L("正在自动滚动")
+      } else if height == initialHeight && status.stringValue != L("当前区域不可滚动或已到底部") {
+        status.stringValue = L("已锁定窗口，向下滚动")
+      } else if height != initialHeight {
+        status.stringValue = L("正在拼接") + "    " + dimensions
+      }
+    case .uncertain:
+      status.stringValue = L("重叠不足，请向上回滚再慢慢向下")
+      status.textColor = .systemOrange
+    case .limit:
+      status.stringValue = L("已达长度上限")
+    }
+  }
+
   private var worker: Task<Void, Never>?
   private let preview = NSImageView()
   private var stopRequested = false
@@ -242,6 +265,7 @@ import ClipStageCore
             case .stationary:
               setMode(.manual)
               status.stringValue = L("当前区域不可滚动或已到底部")
+              status.textColor = .labelColor
               continue
             case .edge:
               try await commit()
@@ -250,6 +274,7 @@ import ClipStageCore
               uncertainCount += 1
               if uncertainCount < 4 {
                 status.stringValue = L("重叠不足，已减慢自动滚动")
+                status.textColor = .labelColor
                 continue
               }
               setMode(.manual)
@@ -257,33 +282,12 @@ import ClipStageCore
             }
           }
           idle = state == .unchanged ? idle + 1 : 0
-          switch state {
-          case .advance:
-            preview.image = NSImage(cgImage: image, size: .zero)
-            status.stringValue = L("正在拼接") + "    " + dimensions
-            status.textColor = .labelColor
-          case .unchanged:
-            if mode == .awaitingPermission {
-              status.stringValue = L("等待辅助功能授权")
-            } else if mode == .auto {
-              status.stringValue = L("正在自动滚动")
-            } else if h == initial.height && status.stringValue != L("当前区域不可滚动或已到底部") {
-              status.stringValue = L("已锁定窗口，向下滚动")
-              status.textColor = .labelColor
-            } else if h != initial.height {
-              status.stringValue = L("正在拼接") + "    " + dimensions
-              status.textColor = .labelColor
-            }
-          case .uncertain:
-            status.stringValue = L("重叠不足，请向上回滚再慢慢向下")
-            status.textColor = .systemOrange
-          case .limit:
-            status.stringValue = L("已达长度上限")
-            requestStop()
-          }
+          if case .advance = state { preview.image = NSImage(cgImage: image, size: .zero) }
+          updateStatus(for: state, initialHeight: initial.height, height: h, dimensions: dimensions)
+          if state == .limit || timedOut { requestStop() }
           if timedOut {
-            requestStop()
             status.stringValue = L("已达时长上限")
+            status.textColor = .labelColor
           }
           if stopRequested {
             if timedOut || state == .uncertain || state == .limit {
