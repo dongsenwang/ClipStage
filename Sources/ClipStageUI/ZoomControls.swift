@@ -51,12 +51,14 @@ import AppKit
       name: NSView.boundsDidChangeNotification, object: scroll.contentView)
   }
   required init?(coder: NSCoder) { nil }
+  private func minimumScale(for scroll: MagnifyingScrollView) -> CGFloat {
+    min(scroll.maxMagnification, max(scroll.minMagnification, min(0.2, scroll.fitScale ?? 0.2)))
+  }
   @objc func sync() {
     guard let scroll else { return }
     percent.toolTip = L("恢复到 100%")
     percent.setAccessibilityLabel(L("恢复到 100%"))
-    let floor = max(scroll.minMagnification, min(0.2, scroll.fitScale ?? 0.2))
-    slider.minValue = log2(min(scroll.maxMagnification, floor))
+    slider.minValue = log2(minimumScale(for: scroll))
     slider.maxValue = log2(scroll.maxMagnification)
     slider.doubleValue = log2(scroll.magnification)
     percent.title = String(format: "%.0f%%", scroll.magnification * 100)
@@ -66,7 +68,7 @@ import AppKit
   func multiply(_ factor: CGFloat) { if let scroll { setScale(scroll.magnification * factor) } }
   func setScale(_ scale: CGFloat) {
     guard let scroll else { return }
-    let clamped = min(scroll.maxMagnification, max(scroll.minMagnification, scale))
+    let clamped = min(scroll.maxMagnification, max(minimumScale(for: scroll), scale))
     let bounds = scroll.contentView.bounds
     let center = NSPoint(x: bounds.midX, y: bounds.midY)
     scroll.setMagnification(clamped, centeredAt: center)

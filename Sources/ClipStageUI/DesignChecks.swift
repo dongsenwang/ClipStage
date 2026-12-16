@@ -492,6 +492,14 @@ extension MainPanel {
     try stageZoomKey("=")
     try stageZoomKey("0")
     guard layer.scroll.magnification == 1 else { throw CocoaError(.fileReadUnknown) }
+    zoom.setScale(exp2(zoom.slider.minValue))
+    let floor = layer.scroll.magnification
+    try stageZoomKey("-")
+    guard abs(layer.scroll.magnification - floor) < 0.001,
+          abs(zoom.slider.doubleValue - zoom.slider.minValue) < 0.001,
+          zoom.percent.title == String(format: "%.0f%%", floor * 100)
+    else { print("FAIL stage keyboard zoom floor"); throw CocoaError(.fileReadUnknown) }
+    try stageZoomKey("0")
     guard zoom.convert(zoom.bounds, to: nil).maxY <= layer.scroll.convert(layer.scroll.bounds, to: nil).minY + 1,
           zoom.convert(zoom.bounds, to: nil).maxY < center.minY else {
       print("FAIL overlapping stage controls"); throw CocoaError(.fileReadUnknown)
@@ -1269,12 +1277,18 @@ extension ZoomControls {
     guard let scroll, scroll.allowsMagnification else { throw CocoaError(.fileReadUnknown) }
     let originalFit = scroll.fitScale
     defer { scroll.fitScale = originalFit }
-    scroll.fitScale = 0.6
-    let floor = max(scroll.minMagnification, 0.2)
-    guard abs(slider.minValue - log2(floor)) < 0.001 else { throw CocoaError(.fileReadUnknown) }
-    scroll.fitScale = 0.08
-    guard abs(exp2(slider.minValue) - max(scroll.minMagnification, 0.08)) < 0.001
-    else { throw CocoaError(.fileReadUnknown) }
+    guard let minus = arrangedSubviews.first as? Button else { throw CocoaError(.fileReadUnknown) }
+    for (fit, expectedFloor) in [(CGFloat(0.6), CGFloat(0.2)), (0.08, 0.08)] {
+      scroll.fitScale = fit
+      let floor = max(scroll.minMagnification, expectedFloor)
+      guard abs(exp2(slider.minValue) - floor) < 0.001 else { throw CocoaError(.fileReadUnknown) }
+      setScale(floor)
+      minus.performClick(nil)
+      guard abs(scroll.magnification - floor) < 0.001,
+            abs(slider.doubleValue - slider.minValue) < 0.001,
+            percent.title == String(format: "%.0f%%", floor * 100)
+      else { print("FAIL zoom button floor", fit); throw CocoaError(.fileReadUnknown) }
+    }
     slider.doubleValue = -1
     slide()
     guard abs(scroll.magnification - 0.5) < 0.001 else { throw CocoaError(.fileReadUnknown) }
