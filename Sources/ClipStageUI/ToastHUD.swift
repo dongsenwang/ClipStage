@@ -33,7 +33,7 @@ import AppKit
     hud.contentView = body
     panel = hud
     hud.orderFrontRegardless()
-    NSAccessibility.post(element: NSApp, notification: .announcementRequested, userInfo: [
+    NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
       .announcement: message,
       .priority: NSAccessibilityPriorityLevel.medium.rawValue,
     ])
