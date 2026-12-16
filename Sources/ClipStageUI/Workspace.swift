@@ -330,7 +330,7 @@ final class PreviewText: NSTextView {
       : (["files": "文件", "image": "图片", "text": "文本", "rtf": "RTF", "html": "HTML"][row.kind]
         ?? "文本")
     type.stringValue = L(kind) + (row.pinned ? "   ·   " + L("已置顶") : "")
-    info.stringValue = row.detail
+    info.stringValue = row.isLink ? row.shortTitle : row.detail
     pin.image = NSImage(
       systemSymbolName: row.pinned ? "pin.fill" : "pin", accessibilityDescription: L("置顶或取消"))
     pin.accentOpacity = row.pinned ? 0.16 : 0
@@ -360,6 +360,9 @@ final class PreviewText: NSTextView {
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: style,
           ]))
+      if row.isLink, let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+        text.textStorage?.addAttribute(.link, value: url, range: NSRange(location: 0, length: value.utf16.count))
+      }
       scroll.isHidden = false
       text.scrollToBeginningOfDocument(nil)
       count.stringValue = String(format: L("%d 个字符"), value.count)

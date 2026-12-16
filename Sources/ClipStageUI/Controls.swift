@@ -128,7 +128,8 @@ import os
 }
 extension ClipRow {
   var shortTitle: String {
-    String((text ?? title).prefix(180).split(whereSeparator: { $0.isNewline }).first ?? title[...])
+    if isLink, let link = LinkTitle.short(text ?? title) { return link }
+    return String((text ?? title).prefix(180).split(whereSeparator: { $0.isNewline }).first ?? title[...])
       .trimmingCharacters(in: .whitespaces)
   }
   var symbol: String {

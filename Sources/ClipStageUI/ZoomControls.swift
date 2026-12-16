@@ -21,6 +21,7 @@ import AppKit
     slider.widthAnchor.constraint(equalToConstant: 120).isActive = true
     slider.setAccessibilityLabel(L("图像缩放"))
     slider.toolTip = L("图像缩放")
+    percent.languageKey = ""
     percent.widthAnchor.constraint(equalToConstant: 74).isActive = true
     percent.toolTip = L("恢复到 100%")
     percent.setAccessibilityLabel(L("恢复到 100%"))
@@ -28,6 +29,7 @@ import AppKit
     addArrangedSubview(slider)
     addArrangedSubview(tool("plus", "放大") { [weak self] in self?.multiply(1.25) })
     addArrangedSubview(percent)
+    NotificationCenter.default.addObserver(self, selector: #selector(sync), name: Language.changed, object: nil)
     observation = scroll.observe(\.magnification, options: [.initial, .new]) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.sync() }
     }
@@ -38,6 +40,8 @@ import AppKit
   required init?(coder: NSCoder) { nil }
   @objc func sync() {
     guard let scroll else { return }
+    percent.toolTip = L("恢复到 100%")
+    percent.setAccessibilityLabel(L("恢复到 100%"))
     slider.doubleValue = log2(scroll.magnification)
     percent.title = String(format: "%.0f%%", scroll.magnification * 100)
     slider.setAccessibilityValueDescription(percent.title)

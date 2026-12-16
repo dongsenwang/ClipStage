@@ -52,19 +52,24 @@ import ClipStageStore
     } catch { closeQuickLook(); report(error) }
   }
 
+  private func quickLookFrame() -> CGRect? {
+    guard let area = (screen ?? cursorScreen())?.visibleFrame else { return nil }
+    return ScreenRecovery.clamp(CGRect(x: frame.midX - 340, y: frame.midY - 250, width: 680, height: 500), to: area)
+  }
+  func positionQuickLook() {
+    guard let preview = quickLookPanel, let rect = quickLookFrame() else { return }
+    preview.setFrame(rect, display: true)
+  }
   private func toggleQuickLook() {
     if quickLookActive { closeQuickLook(); return }
-    guard list.selected != nil, let area = screen?.visibleFrame else { return }
-    let width = min(680, area.width)
-    let height = min(500, area.height)
-    let rect = NSRect(x: max(area.minX, min(frame.midX - width/2, area.maxX - width)),
-      y: max(area.minY, min(frame.midY - height/2, area.maxY - height)), width: width, height: height)
+    guard list.selected != nil, let rect = quickLookFrame() else { return }
     let preview = HistoryQuickLook(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
     preview.hasShadow = true
     preview.level = level
     preview.hidesOnDeactivate = false
     preview.isReleasedWhenClosed = false
+    preview.setAccessibilityIdentifier("history.quickLook")
     preview.setAccessibilityLabel(L("空格快览"))
     quickLookPanel = preview
     addChildWindow(preview, ordered: .above)
@@ -123,6 +128,7 @@ import ClipStageStore
     filters.target = self
     filters.action = #selector(filter)
     hoverDetail.track(list.table)
+    list.assets = { [weak self] id in (try? self?.store.assets(for: id)) ?? [] }
     list.table.target = self
     list.table.action = #selector(clickHistory(_:))
     list.table.doubleAction = #selector(doubleClickHistory(_:))
@@ -206,14 +212,14 @@ import ClipStageStore
   }
   package override func resignKey() {
     super.resignKey()
-    guard !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
+    guard !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), !staysAbove, mini == nil, !busy, attachedSheet == nil,
       isVisible, poller.isPanelOpen
     else { return }
     // A nonactivating panel can temporarily resign while the field editor is being installed.
     // Defer dismissal until AppKit has completed focus transfer; never follow an app switch.
     let ticket = openingID
     DispatchQueue.main.async { [weak self] in
-      guard let self, !isMiniaturized, !(NSApp.keyWindow is StageWindow), openingID == ticket, !staysAbove,
+      guard let self, !list.table.exporting, !isMiniaturized, !(NSApp.keyWindow is StageWindow), openingID == ticket, !staysAbove,
         mini == nil, !isKeyWindow, isVisible, !busy, attachedSheet == nil
       else {
         return

@@ -2,6 +2,7 @@
 import AppKit
 import ClipStageStore
 import ImageIO
+import ClipStageKit
 
 @MainActor final class HistoryListView: NSScrollView {
   private let thumbnails: NSCache<NSString, NSImage> = {
@@ -37,7 +38,8 @@ import ImageIO
   var selected: ClipRow? {
     rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
   }
-  private lazy var source = NSTableViewDiffableDataSource<Int, String>(tableView: table) {
+  var assets: (String) -> [(String, Data)] = { _ in [] }
+  private lazy var source = DragSource(tableView: table) {
     [weak self] table, _, index, id in
     guard let row = self?.rows.first(where: { $0.id == id }) else { return NSView() }
     let key = NSUserInterfaceItemIdentifier("history")
@@ -46,6 +48,7 @@ import ImageIO
       cell.identifier = key
       let icon = NSImageView(frame: NSRect(x: 10, y: 13, width: 28, height: 28))
       cell.addSubview(icon)
+      cell.addSubview(cell.swatch)
       cell.imageView = icon
       cell.addSubview(cell.heading)
       cell.addSubview(cell.note)
@@ -95,6 +98,8 @@ import ImageIO
         URL(fileURLWithPath: String($0)).lastPathComponent
       }
       .joined(separator: ", ") : row.shortTitle
+    cell.swatch.show(row.kind == "text" ? row.text ?? row.title : "")
+    cell.imageView?.isHidden = !cell.swatch.isHidden
     cell.note.stringValue = row.detail
     cell.heading.font = .systemFont(ofSize: 13, weight: .medium)
     cell.heading.attributedStringValue = HistoryListView.highlighted(title.isEmpty ? row.title : title,
@@ -114,6 +119,9 @@ import ImageIO
     table.headerView = nil
     table.rowHeight = 54
     table.delegate = self
+    table.setDraggingSourceOperationMask(.copy, forLocal: false)
+    table.setDraggingSourceOperationMask([], forLocal: true)
+    source.owner = self
     table.style = .plain
     table.allowsMultipleSelection = true
     table.selectionHighlightStyle = .none
@@ -153,6 +161,7 @@ import ImageIO
 private final class HistoryCell: NSTableCellView {
   var loading: Task<Void, Never>?
   let badge = NSImageView()
+  let swatch = ColorSwatch(frame: NSRect(x: 10, y: 13, width: 28, height: 28))
   private var hovered = false { didSet { needsDisplay = true } }
   override func mouseEntered(with event: NSEvent) { hovered = true }
   override func mouseExited(with event: NSEvent) { hovered = false }
@@ -191,6 +200,10 @@ final class HistoryTable: NSTableView {
     scrollRowToVisible(end)
   }
   // Use the initiating event, not global modifier state left by the panel shortcut.
+  private(set) var dragAnchor: Int?
+  private(set) var exporting = false
+  func beganDragging() { plainMouseClick = false; exporting = true }
+  func endedDragging() { exporting = false }
   private(set) var plainMouseClick = false
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
@@ -205,7 +218,8 @@ final class HistoryTable: NSTableView {
     plainMouseClick = numberOfSelectedRows <= 1 &&
       event.type == .leftMouseDown
       && event.modifierFlags.intersection([.control, .command, .option, .shift]).isEmpty
-    defer { plainMouseClick = false }
+    dragAnchor = row(at: convert(event.locationInWindow, from: nil))
+    defer { plainMouseClick = false; dragAnchor = nil }
     super.mouseDown(with: event)
   }
 
@@ -224,5 +238,37 @@ extension HistoryListView: NSTableViewDelegate {
     }
     table.resetRange()
     changed()
+  }
+}
+
+private final class DragSource: NSTableViewDiffableDataSource<Int, String> {
+  weak var owner: HistoryListView?
+  @MainActor @objc func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+    guard let owner, let id = itemIdentifier(forRow: row),
+          owner.table.numberOfSelectedRows <= 1 || (owner.table.dragAnchor ?? tableView.selectedRow) == row,
+          let clip = owner.rows.first(where: { $0.id == id }) else { return nil }
+    let item = NSPasteboardItem()
+    let data = owner.assets(id)
+    switch clip.kind {
+    case "image":
+      guard let png = data.first(where: { $0.0.hasSuffix("public.png") }),
+            item.setData(png.1, forType: .png) else { return nil }
+    case "files":
+      let urls = data.filter { $0.0.hasSuffix("public.file-url") }.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
+      guard let file = urls.first(where: { $0.0 == "public.file-url" }) ?? urls.first,
+            item.setData(file.1, forType: .fileURL) else { return nil }
+    default:
+      guard let text = PasteboardWriter.plainText([data])?.first?.1 ?? clip.text.map({ Data($0.utf8) }),
+            item.setData(text, forType: .string) else { return nil }
+    }
+    return item
+  }
+  @MainActor @objc func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                                 willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+    owner?.table.beganDragging()
+  }
+  @MainActor @objc func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                                 endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    owner?.table.endedDragging()
   }
 }

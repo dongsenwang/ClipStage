@@ -120,6 +120,12 @@ private final class StageImage: NSImageView {
         text.textStorage?.addAttribute(
           .link, value: url, range: NSRange(location: 0, length: text.string.utf16.count))
       }
+      let chip = ColorSwatch(frame: CGRect(x: 8, y: 6, width: 26, height: 26))
+      chip.show(text.string)
+      if !chip.isHidden {
+        text.textContainerInset = NSSize(width: 40, height: 12)
+        text.addSubview(chip)
+      }
       scroll.documentView = text
       text.sizeToFit()
       text.scrollToBeginningOfDocument(nil)

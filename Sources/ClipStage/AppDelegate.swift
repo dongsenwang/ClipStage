@@ -14,6 +14,7 @@ import ScreenCaptureKit
     @objc func reopenSettings(_ notification: Notification) {
         session?.settings.show()
     }
+    func applicationDidChangeScreenParameters(_ notification: Notification) { ScreenRecovery.schedule() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if (DEBUG && !STORE_BUILD) || DEVICE_CHECK
             if CommandLine.arguments.contains("--receiver") {

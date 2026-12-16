@@ -152,6 +152,17 @@ extension MainPanel {
     defaults.removeObject(forKey: "ocrLanguage")
     defaults.removeObject(forKey: "translationTarget")
     print("PASS OCR and translation setting routes")
+    let generalBeforeDrag = NSPasteboard.general.changeCount
+    func dragItem(_ index: Int) -> NSPasteboardItem? {
+      list.table.dataSource?.tableView?(list.table, pasteboardWriterForRow: index) as? NSPasteboardItem
+    }
+    guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" }),
+          dragItem(pictureIndex)?.types == [.png], NSPasteboard.general.changeCount == generalBeforeDrag
+    else { print("FAIL image drag"); throw CocoaError(.fileReadUnknown) }
+    let area = CGRect(x: -1200, y: 40, width: 1100, height: 800)
+    let outside = CGRect(x: 3000, y: -300, width: 1800, height: 500)
+    guard ScreenRecovery.clamp(outside, to: area) == CGRect(x: -1200, y: 40, width: 1100, height: 500)
+    else { throw CocoaError(.fileReadUnknown) }
     let originalFrame = frame
     workspace.above.run()
     guard staysAbove else { throw CocoaError(.fileReadUnknown) }
@@ -391,6 +402,7 @@ extension MainPanel {
     }
     try "ClipStage sample notes".write(to: fixtures[1], atomically: true, encoding: .utf8)
     let samples = [
+      ("Color", "#12ABEF"),
       ("Terminal", "swift build -c release --product ClipStage"),
       ("Safari", "https://developer.apple.com/design/human-interface-guidelines/"),
       ("Finder", fixtures.map(\.path).joined(separator: "\n")),
@@ -421,6 +433,29 @@ extension MainPanel {
         store, source: "com.apple." + source)
     }
     reload()
+    let generationBefore = NSPasteboard.general.changeCount
+    guard let colorIndex = list.rows.firstIndex(where: { $0.text == "#12ABEF" }),
+          let fileIndex = list.rows.firstIndex(where: { $0.kind == "files" }),
+          dragItem(fileIndex)?.types == [.fileURL], dragItem(colorIndex)?.types == [.string],
+          dragItem(colorIndex)?.string(forType: .string) == "#12ABEF",
+          NSPasteboard.general.changeCount == generationBefore else { print("FAIL drag"); throw CocoaError(.fileReadUnknown) }
+    let pair = IndexSet([fileIndex, colorIndex])
+    list.table.selectRowIndexes(pair, byExtendingSelection: false)
+    guard pair.compactMap({ dragItem($0) }).count == 1, list.table.selectedRowIndexes == pair,
+          let link = list.rows.firstIndex(where: { $0.isLink }) else { throw CocoaError(.fileReadUnknown) }
+    list.select(link)
+    guard workspace.info.stringValue.contains("developer.apple.com"),
+          let destination = workspace.text.textStorage?.attribute(.link, at: 0, effectiveRange: nil) as? URL,
+          destination.absoluteString == list.rows[link].text else { print("FAIL full URL"); throw CocoaError(.fileReadUnknown) }
+    list.select(colorIndex)
+    hoverDetail.present(list.rows[colorIndex])
+    guard let colorPreview = hoverDetail.detail, hoverDetail.body?.text.subviews.contains(where: {
+      $0 is ColorSwatch && !$0.isHidden
+    }) == true else { print("FAIL swatch"); throw CocoaError(.fileReadUnknown) }
+    try render(colorPreview, "color-preview")
+    hoverDetail.dismiss()
+    filter()
+    print("PASS drag representations, screen clamp and swatch")
     try verifyClickPreference()
     let table = list.table
     let multiGeneration = poller.board.changeCount
@@ -472,6 +507,7 @@ extension MainPanel {
     try historyKey(49, [])
     guard quickLookPanel?.isVisible == true, quickLookRowID == list.rows[0].id,
           firstResponder === table, let preview = quickLookPanel else { print("FAIL preview open"); throw CocoaError(.fileReadUnknown) }
+    guard preview.accessibilityIdentifier() == "history.quickLook" else { throw CocoaError(.fileReadUnknown) }
     try render(preview, "space-preview")
     try historyKey(125, [])
     guard quickLookRowID == list.rows[1].id else { print("FAIL preview next"); throw CocoaError(.fileReadUnknown) }
@@ -887,6 +923,8 @@ extension ZoomControls {
       print("FAIL zoom sync", slider.doubleValue, percent.title)
       throw CocoaError(.fileReadUnknown)
     }
+    NotificationCenter.default.post(name: Language.changed, object: nil)
+    guard percent.title == "200%" else { throw CocoaError(.fileReadUnknown) }
     percent.run()
     guard scroll.magnification == 1 else { throw CocoaError(.fileReadUnknown) }
   }

@@ -9,6 +9,15 @@ func check(_ ok: Bool, _ name: String) {
     if ok { print("PASS  \(name)") } else { failures += 1; print("FAIL  \(name)") }
 }
 
+check(ColorValue.parse("#ABC") == ColorValue.parse("#aabbcc") && ColorValue.parse("#ABC")?.red == 170, "HEX 三位展开")
+check(ColorValue.parse("#ff008080")?.alpha == 128.0 / 255, "HEX 透明度")
+check(ColorValue.parse("rgb(0, 12, 255)")?.blue == 255, "RGB 分量")
+check(ColorValue.parse("rgba(12,34,56,.25)")?.alpha == 0.25, "RGBA 小数透明度")
+check(["123456", "202612160001", "ffffff", "#ab", "#12345g", "rgb(256,0,0)", "rgba(1,2,3,2)",
+       "rgb(1,2,3) unrelated", "rgb(1,,3)", "#1234"].allSatisfy { ColorValue.parse($0) == nil }, "排除订单号及无效色值")
+check(LinkTitle.short("https://example.org/a/Hello%20World/?key=test#x") == "example.org / Hello World", "离线标题仅显示主机和末段")
+check(LinkTitle.short("https://example.org/") == "example.org", "根链接显示主机")
+check(["file:///a", "http://", "order 123", "https://a.test/ x"].allSatisfy { LinkTitle.short($0) == nil }, "排除无效链接")
 let now = Date(timeIntervalSince1970: 1_800_000_000)
 func cand(_ secondsAgo: TimeInterval, pinned: Bool = false) -> RetentionPolicy.Candidate {
     .init(id: UUID(), createdAt: now.addingTimeInterval(-secondsAgo), pinned: pinned)
