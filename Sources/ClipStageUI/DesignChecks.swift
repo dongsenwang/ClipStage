@@ -444,14 +444,52 @@ extension MainPanel {
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     defaults.set(savedClick, forKey: "singleClickPaste")
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-      let chars = [0: "a", 19: "é", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
+      let chars = [0: "a", 19: "é", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
       else { throw CocoaError(.fileReadUnknown) }
       sendEvent(key)
     }
+    makeFirstResponder(search)
+    try historyKey(49, [])
+    guard !quickLookActive else { throw CocoaError(.fileReadUnknown) }
+    search.stringValue = ""
+    filter()
+    list.select(0)
     makeFirstResponder(table)
+    workspace.first = list.rows[0]
+    try historyKey(49, [])
+    guard quickLookPanel?.isVisible == true, quickLookRowID == list.rows[0].id,
+          firstResponder === table, let preview = quickLookPanel else { print("FAIL preview open"); throw CocoaError(.fileReadUnknown) }
+    try render(preview, "space-preview")
+    try historyKey(125, [])
+    guard quickLookRowID == list.rows[1].id else { print("FAIL preview next"); throw CocoaError(.fileReadUnknown) }
+    try historyKey(126, [])
+    guard quickLookRowID == list.rows[0].id else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(125, .shift)
+    guard quickLookActive, table.selectedRowIndexes == [0,1] else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(53, [])
+    guard !quickLookActive, isVisible, workspace.first?.id == list.rows[0].id, firstResponder === table
+    else { print("FAIL preview escape"); throw CocoaError(.fileReadUnknown) }
+    workspace.first = nil
+    try historyKey(49, [])
+    try historyKey(36, [])
+    guard isVisible, !quickLookActive, poller.board.changeCount == multiGeneration else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(49, [])
+    try historyKey(49, [])
+    guard !quickLookActive else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(49, [])
+    filter()
+    guard !quickLookActive else { throw CocoaError(.fileReadUnknown) }
+    try historyKey(49, [])
+    guard let child = quickLookPanel else { throw CocoaError(.fileReadUnknown) }
+    close()
+    guard !child.isVisible, child.parent == nil, !quickLookActive else { throw CocoaError(.fileReadUnknown) }
+    toggle()
+    list.select(0)
+    makeFirstResponder(table)
+    print("PASS space preview focus, selection, escape, return and cleanup")
     try historyKey(125, .shift)
     try historyKey(125, .shift)
     guard table.selectedRowIndexes == [0,1,2] else { throw CocoaError(.fileReadUnknown) }
@@ -676,7 +714,11 @@ extension CaptureEditor {
       let rects = segments.map { $0.convert($0.bounds, to: root) }
       let buttons = segments.flatMap { $0.arrangedSubviews }.filter { !$0.isHidden }
       let frames = buttons.map { $0.convert($0.alignmentRect(forFrame: $0.bounds), to: root) }
-      guard segments.allSatisfy({ $0.spacing == 3 }),
+      guard longButton.accessibilityLabel() == L("滚动长图"), longButton.toolTip != nil,
+            tools.allSatisfy({ $0.accessibilityLabel() == L($0.languageKey) && $0.toolTip == L($0.languageKey) }),
+            segments.last?.arrangedSubviews.last?.accessibilityLabel() == L("完成"),
+            overflow.accessibilityLabel() == L("更多操作"), overflow.toolTip == L("更多操作"),
+            segments.allSatisfy({ $0.spacing == 3 }),
             tools[0].convert(tools[0].bounds, to: root).minX >= 78,
             rects[0].maxX <= rects[1].minX, rects[1].maxX <= rects[2].minX,
             rects[2].maxX <= root.bounds.width - 11,
@@ -710,6 +752,7 @@ extension CaptureEditor {
     .init(mode: .box, points: [.init(x: 15, y: 10), .init(x: 40, y: 65)], color: .red, weight: 6),
     .init(mode: .spotlight, points: [.init(x: 50, y: 10), .init(x: 110, y: 50)], color: .red, weight: 2),
     .init(mode: .spotlight, points: [.init(x: 70, y: 10), .init(x: 130, y: 50)], color: .red, weight: 2),
+    .init(mode: .box, points: [.init(x: 140, y: 10), .init(x: 155, y: 65)], color: .red, weight: 6),
   ]
   let output = NSBitmapImageRep(cgImage: try view.flattened())
   guard !view.isFlipped, let snapshot = view.bitmapImageRepForCachingDisplay(in: view.bounds)
@@ -720,7 +763,41 @@ extension CaptureEditor {
       bitmap.colorAt(x: x * bitmap.pixelsWide / 160, y: y * bitmap.pixelsHigh / 120)?
         .usingColorSpace(.sRGB)?.redComponent ?? -1
     }
-    guard red(15, 90) > 0.85, red(90, 90) > 0.9, (0.3...0.55).contains(red(90, 30))
+    guard red(15, 90) > 0.85, red(140, 90) > 0.85, red(90, 90) > 0.9, (0.3...0.55).contains(red(90, 30))
     else { print("FAIL spotlight", red(15,90), red(90,90), red(90,30)); throw CocoaError(.fileReadUnknown) }
+  }
+}
+
+extension SettingsWindow {
+  package func verifyShortcutIssues() throws {
+    guard board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
+    let (key, mods) = shortcuts.binding(0)
+    guard shortcuts.issue(1, key: key, mods: mods, available: { true }) == .duplicate,
+          shortcuts.issue(0, key: 123, mods: mods, available: { false }) == .unavailable,
+          shortcuts.issue(0, key: 123, mods: mods, available: { true }) == nil
+    else { throw CocoaError(.fileReadUnknown) }
+    page = 1
+    conflictIndex = 1
+    shortcutIssue = .duplicate
+    refresh()
+    func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+    guard let contentView else { throw CocoaError(.fileReadUnknown) }
+    let controls = descendants(contentView)
+    let action = L(actions[1]) + " · "
+    guard controls.contains(where: { $0.accessibilityLabel() == action + L("快捷键")
+      && $0.accessibilityValue() != nil && $0.accessibilityHelp() != nil }),
+      controls.contains(where: { $0.accessibilityLabel() == action + L("快捷键冲突")
+        && $0.accessibilityValue() as? String == L(Shortcuts.Issue.duplicate.rawValue)
+        && $0.accessibilityHelp() != nil }),
+      controls.contains(where: { $0.accessibilityLabel() == action + L("恢复默认") })
+    else { print("FAIL shortcut AX"); throw CocoaError(.fileReadUnknown) }
+    endRecording()
+    guard conflictIndex == nil, shortcutIssue == nil else { throw CocoaError(.fileReadUnknown) }
+    conflictIndex = 0
+    shortcutIssue = .unavailable
+    guard shortcutSummary == Shortcuts.Issue.unavailable.rawValue else { throw CocoaError(.fileReadUnknown) }
+    show(0)
+    guard conflictIndex == nil, shortcutIssue == nil else { throw CocoaError(.fileReadUnknown) }
+    print("PASS shortcut conflict categories, cleanup and accessibility")
   }
 }

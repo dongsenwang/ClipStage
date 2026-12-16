@@ -16,8 +16,26 @@ import ClipStageStore
   let store: Store
   var page = 0
   var monitor: Any?
+  private var shortcutButtons = [Int: NSButton]()
   var conflictIndex: Int?
-  var shortcutIssue = ""
+  var shortcutIssue: Shortcuts.Issue?
+  func clearShortcutIssue() {
+    conflictIndex = nil
+    shortcutIssue = nil
+  }
+  func issue(at index: Int) -> Shortcuts.Issue? {
+    if conflictIndex == index, let shortcutIssue { return shortcutIssue }
+    return shortcuts.issues[index]
+  }
+  var shortcutSummary: String {
+    actions.indices.compactMap { issue(at: $0)?.rawValue }.first ?? "全局热键 · 无需授权"
+  }
+  func restoreShortcut(_ index: Int) {
+    endRecording()
+    for key in ["key", "mods", "name"] { defaults.removeObject(forKey: key + String(index)) }
+    shortcuts.bind()
+    refresh()
+  }
   package var increasedLimit: () -> Void = {}
   package lazy var historyButton = Button("返回主面板") { [weak self] in
     self?.close()
@@ -38,6 +56,11 @@ import ClipStageStore
       contentRect: .init(x: 0, y: 0, width: 640, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
+    shortcuts.didBind = { [weak self] in
+      guard let self else { return }
+      clearShortcutIssue()
+      if isVisible && (page == 1 || page == 6) { refresh() }
+    }
     let bar = NSToolbar(identifier: "preferences")
     bar.delegate = self
     bar.displayMode = .iconAndLabel
@@ -76,6 +99,7 @@ import ClipStageStore
     refresh()
   }
   package func show(_ index: Int = 0) {
+    endRecording()
     page = index
     refresh()
     NSApp.activate(ignoringOtherApps: true)
@@ -150,7 +174,7 @@ import ClipStageStore
       item.label = L(item.itemIdentifier.rawValue)
       item.toolTip = item.label
     }
-    if isVisible { refresh() }
+    if isVisible { endRecording(); refresh() }
   }
   func toggle(_ key: String, _ title: String) -> NSButton {
     let b = NSButton(checkboxWithTitle: L(title), target: self, action: #selector(updateToggle))
@@ -336,7 +360,7 @@ import ClipStageStore
     rows.append(permission("屏幕录制", .screenRecording))
     rows.append(
       settingRow(
-        "command", "快捷键", shortcuts.conflicts.isEmpty ? "全局热键 · 无需授权" : "快捷键冲突",
+        "command", "快捷键", shortcutSummary,
         Button("快捷键") { [weak self] in self?.show(1) }))
     rows.append(login())
     let start = historyButton
@@ -348,6 +372,7 @@ import ClipStageStore
     return rows
   }
   func refresh() {
+    shortcutButtons.removeAll()
     historyButton.removeFromSuperview()
     historyButton.title = L("返回主面板")
     title = L(Self.pages[page])
@@ -367,16 +392,26 @@ import ClipStageStore
       for i in actions.indices {
         let shortcut = defaults.string(forKey: "name\(i)") ?? ["⌥⌘V", "⌥⌘S", "⌥⌘W", "⌥⌘H"][i]
         let b = Button(shortcut) {}
+        shortcutButtons[i] = b
         b.isEnabled = i == 0 || !defaults.bool(forKey: "historyKeysOnly")
         b.run = { [weak self, weak b] in self?.record(i, b) }
         b.widthAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
         let symbol = [
           "clock.arrow.circlepath", "camera.viewfinder", "macwindow", "xmark.rectangle",
         ][i]
-        if shortcuts.conflicts.contains(i) || (conflictIndex == i && !shortcutIssue.isEmpty) {
-          let row = settingRow(symbol, actions[i], "快捷键冲突", b)
-          (row as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSStackView }.first?
-            .arrangedSubviews.compactMap { $0 as? NSTextField }.last?.textColor = .systemRed
+        b.setAccessibilityLabel(L(actions[i]) + " · " + L("快捷键"))
+        b.setAccessibilityValue(shortcut)
+        b.setAccessibilityHelp(L("点击组合键重新录制，按 Esc 取消"))
+        if let issue = issue(at: i) {
+          let reset = Button("恢复默认") { [weak self] in self?.restoreShortcut(i) }
+          reset.setAccessibilityLabel(L(actions[i]) + " · " + L("恢复默认"))
+          let row = settingRow(symbol, actions[i], issue.rawValue, stack([b, reset]))
+          let note = (row as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSStackView }.first?
+            .arrangedSubviews.compactMap { $0 as? NSTextField }.last
+          note?.textColor = .systemRed
+          note?.setAccessibilityLabel(L(actions[i]) + " · " + L("快捷键冲突"))
+          note?.setAccessibilityValue(L(issue.rawValue))
+          note?.setAccessibilityHelp(L("请重新录制或恢复默认快捷键"))
           views.append(row)
         } else {
           views.append(settingLine(symbol, actions[i], b))
@@ -481,13 +516,19 @@ import ClipStageStore
   func record(_ i: Int, _ button: NSButton?) {
     endRecording()
     HotKeyCenter.shared.unregisterAll()
-    button?.title = L("按下快捷键…")
-    shortcutIssue = ""
-    conflictIndex = i
+    refresh()
+    let active = shortcutButtons[i] ?? button
+    active?.title = L("按下快捷键…")
+    active?.setAccessibilityValue(L("按下快捷键…"))
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self else { return event }
+      var rejected: Shortcuts.Issue?
       defer {
         endRecording()
+        if let rejected {
+          conflictIndex = i
+          shortcutIssue = rejected
+        }
         refresh()
       }
       let flags = event.modifierFlags
@@ -504,13 +545,10 @@ import ClipStageStore
         name += glyph
       }
       let code = UInt32(event.keyCode)
-      guard
-        !actions.indices.contains(where: {
-          $0 != i && self.shortcuts.binding($0) == (code, UInt32(mods))
-        }),
+      rejected = shortcuts.issue(i, key: code, mods: UInt32(mods)) {
         HotKeyCenter.shared.register(keyCode: code, modifiers: UInt32(mods), handler: {}) != 0
-      else {
-        shortcutIssue = "快捷键冲突"
+      }
+      if rejected != nil {
         NSSound.beep()
         return nil
       }
@@ -522,6 +560,7 @@ import ClipStageStore
     }
   }
   func endRecording() {
+    clearShortcutIssue()
     if let monitor {
       NSEvent.removeMonitor(monitor)
       self.monitor = nil

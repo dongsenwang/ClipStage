@@ -268,7 +268,7 @@ final class PreviewText: NSTextView {
     }
   }
   func update() {
-    defer { panel.mini?.refresh() }
+    defer { panel.mini?.refresh(); panel.syncQuickLook() }
     if let a = first, !panel.rows.contains(where: { $0.id == a.id }) { first = nil }
     let row = panel.list.selected
     let selectedCount = panel.list.table.numberOfSelectedRows

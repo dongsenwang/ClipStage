@@ -44,7 +44,7 @@ extension SettingsWindow {
     let heading = caption(page == 6 ? "开始使用 ClipStage" : Self.pages[page], 20, .semibold)
     let subtitle = caption(
       [
-        "自定义历史容量和启动方式", "点击组合键重新录制，按 Esc 取消", "选择截图完成后的操作", "控制哪些内容会进入历史", "设置新悬浮窗的显示方式",
+        "自定义历史容量和启动方式", actions.indices.contains(where: { issue(at: $0) != nil }) ? shortcutSummary : "点击组合键重新录制，按 Esc 取消", "选择截图完成后的操作", "控制哪些内容会进入历史", "设置新悬浮窗的显示方式",
         "超限或过期的旧记录将永久删除", "按需授权。未开启自动粘贴时，可用 ⌘V 手动粘贴。",
       ][page], 12)
     subtitle.textColor = Ink.muted

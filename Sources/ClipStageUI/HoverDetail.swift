@@ -22,7 +22,7 @@ import ClipStageStore
   }
   override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
   override func mouseMoved(with event: NSEvent) {
-    guard let owner, owner.isVisible, owner.attachedSheet == nil else { return }
+    guard let owner, !owner.quickLookActive, owner.isVisible, owner.attachedSheet == nil else { return }
     if let detail, event.window === detail {
       pending?.invalidate()
       return
@@ -70,7 +70,7 @@ import ClipStageStore
     body = nil
   }
   func present(_ row: ClipRow) {
-    guard let owner, owner.isVisible, owner.attachedSheet == nil,
+    guard let owner, !owner.quickLookActive, owner.isVisible, owner.attachedSheet == nil,
       owner.list.rows.contains(where: { $0.id == row.id }), let area = owner.screen?.visibleFrame
     else { return }
     dismiss()

@@ -402,6 +402,7 @@ import ScreenCaptureKit
         else { throw CocoaError(.fileReadUnknown) }
         stages.closeAll()
         print("PASS stage frame restoration")
+        try settings.verifyShortcutIssues()
         for i in 0...6 {
             settings.show(i)
             try render(settings, "settings-\(i)")

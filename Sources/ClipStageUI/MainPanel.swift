@@ -23,6 +23,55 @@ import ClipStageStore
   private var openingTime: TimeInterval?
   private var openingID = UUID()
   var busy = false
+  private(set) var quickLookPanel: NSPanel?
+  private(set) var quickLookRowID: String?
+  var quickLookActive: Bool { quickLookPanel != nil }
+
+  func closeQuickLook(focus: Bool = true) {
+    guard let preview = quickLookPanel else { return }
+    quickLookPanel = nil
+    quickLookRowID = nil
+    ((preview.contentView as? DetailScroll)?.documentView as? FilePreview)?.clear()
+    removeChildWindow(preview)
+    preview.orderOut(nil)
+    preview.contentView = nil
+    if focus && isVisible { makeFirstResponder(list.table) }
+  }
+
+  func syncQuickLook() {
+    guard let preview = quickLookPanel else { return }
+    guard let row = list.selected, isVisible else { closeQuickLook(focus: false); return }
+    guard row.id != quickLookRowID else { return }
+    do {
+      let assets = try store.assets(for: row.id)
+      ((preview.contentView as? DetailScroll)?.documentView as? FilePreview)?.clear()
+      let body = DetailScroll(frame: .init(origin: .zero, size: preview.frame.size))
+      preview.contentView = body
+      body.display(row, assets: assets, board: poller.board)
+      quickLookRowID = row.id
+    } catch { closeQuickLook(); report(error) }
+  }
+
+  private func toggleQuickLook() {
+    if quickLookActive { closeQuickLook(); return }
+    guard list.selected != nil, let area = screen?.visibleFrame else { return }
+    let width = min(680, area.width)
+    let height = min(500, area.height)
+    let rect = NSRect(x: max(area.minX, min(frame.midX - width/2, area.maxX - width)),
+      y: max(area.minY, min(frame.midY - height/2, area.maxY - height)), width: width, height: height)
+    let preview = HistoryQuickLook(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
+                                   backing: .buffered, defer: false)
+    preview.hasShadow = true
+    preview.level = level
+    preview.hidesOnDeactivate = false
+    preview.isReleasedWhenClosed = false
+    preview.setAccessibilityLabel(L("空格快览"))
+    quickLookPanel = preview
+    addChildWindow(preview, ordered: .above)
+    syncQuickLook()
+    quickLookPanel?.orderFront(nil)
+  }
+
   lazy var hoverDetail = HoverDetail(self)
   var mini: MiniPanel?
   var staysAbove = false
@@ -184,6 +233,7 @@ import ClipStageStore
     }
   }
   package override func close() {
+    closeQuickLook(focus: false)
     pendingSearch?.cancel()
     pendingSearch = nil
     hoverDetail.dismiss()
@@ -228,6 +278,7 @@ import ClipStageStore
     }
   }
   @objc func filter() {
+    closeQuickLook(focus: false)
     pendingSearch?.cancel()
     pendingSearch = nil
     hoverDetail.dismiss()
@@ -242,8 +293,15 @@ import ClipStageStore
     workspace.update()
   }
   package override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown {
+      let editing = firstResponder as? NSTextView
+      if editing?.hasMarkedText() == true || (event.keyCode == 49 && editing != nil) {
+        super.sendEvent(event)
+        return
+      }
+    }
     if [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown].contains(event.type) {
-      let escape = event.type == .keyDown && event.keyCode == 53 && hoverDetail.detail != nil
+      let escape = event.type == .keyDown && event.keyCode == 53 && hoverDetail.detail != nil && !quickLookActive
       hoverDetail.dismiss()
       if escape { return }
     }
@@ -253,15 +311,13 @@ import ClipStageStore
       return
     }
     if event.type == .keyDown {
-      if (firstResponder as? NSTextView)?.hasMarkedText() == true {
-        super.sendEvent(event)
-        return
-      }
       let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
       if modifiers == .command, event.keyCode == 0, let field = search.currentEditor(), firstResponder === field {
         field.selectAll(nil)
         return
       }
+      if modifiers.isEmpty && event.isARepeat && [36, 76, 53].contains(event.keyCode) { return }
+      let wasPreviewing = quickLookActive
       if pendingSearch != nil && (firstResponder === list.table || [36, 76, 125, 126].contains(event.keyCode)) {
         filter()
       }
@@ -310,6 +366,7 @@ import ClipStageStore
       if modifiers == .command {
         switch event.keyCode {
         case 3:
+          closeQuickLook(focus: false)
           if mini != nil { toggleMini() }
           makeFirstResponder(search)
           search.selectText(nil)
@@ -339,7 +396,14 @@ import ClipStageStore
         super.sendEvent(event)
         return
       }
+      if wasPreviewing && modifiers.isEmpty && [36, 76, 53].contains(event.keyCode) {
+        closeQuickLook()
+        return
+      }
       switch event.keyCode {
+      case 49 where firstResponder === list.table && attachedSheet == nil:
+        if !event.isARepeat { toggleQuickLook() }
+        return
       case 125, 126:
         list.select(list.table.selectedRow + (event.keyCode == 125 ? 1 : -1))
         return
@@ -489,4 +553,9 @@ private final class HistorySurface: NSView {
       (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08))
       .cgColor
   }
+}
+
+private final class HistoryQuickLook: NSPanel {
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
 }
