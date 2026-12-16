@@ -335,7 +335,8 @@ import Vision
   func recognize(_ translate: Bool) {
     guard recognition == nil else { return }
     status.stringValue = L("正在识别…")
-    recognition = Task {
+    recognition = Task { [weak self] in
+      guard let self else { return }
       defer {
         barcodeRequest = nil
         activeRequest = nil
