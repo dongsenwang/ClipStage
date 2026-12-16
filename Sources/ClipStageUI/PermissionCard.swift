@@ -4,20 +4,12 @@ import ClipStageKit
 @MainActor final class PermissionDragTile: NSView, NSDraggingSource {
   var didDrop: () -> Void = {}
   let canDrag = Bundle.main.bundleURL.pathExtension.lowercased() == "app"
-  private let appIcon: NSImage = {
-    if let url = Bundle.main.url(forResource: "ClipStage", withExtension: "icns"),
-       let image = NSImage(contentsOf: url) { return image }
-    // SwiftPM self-tests run outside an application bundle.
-    if Bundle.main.bundleURL.pathExtension != "app",
-       let image = NSImage(contentsOfFile: "Resources/Brand/AppIcon.svg") { return image }
-    return NSApp.applicationIconImage
-  }()
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     layer?.cornerRadius = 10
     layer?.borderWidth = 1
-    let icon = NSImageView(image: appIcon)
+    let icon = NSImageView(image: clipStageAppIcon())
     icon.imageScaling = .scaleProportionallyUpOrDown
     icon.frame = NSRect(x: 12, y: 8, width: 28, height: 28)
     let name = caption("ClipStage", 16, .semibold)
@@ -48,7 +40,7 @@ import ClipStageKit
   override func mouseDragged(with event: NSEvent) {
     guard canDrag else { return }
     let item = NSDraggingItem(pasteboardWriter: payload())
-    item.setDraggingFrame(NSRect(x: 12, y: 8, width: 28, height: 28), contents: appIcon)
+    item.setDraggingFrame(NSRect(x: 12, y: 8, width: 28, height: 28), contents: clipStageAppIcon())
     beginDraggingSession(with: [item], event: event, source: self)
   }
   func finishDrop(_ operation: NSDragOperation) {

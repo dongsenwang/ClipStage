@@ -106,10 +106,8 @@ final class PreviewText: NSTextView {
     owner.filters.setAccessibilityLabel(L("筛选类型"))
     text.setAccessibilityIdentifier("history.preview")
     compare.toolTip = L("选择对比项") + "  ⌘⇧C"
-    brand.image = NSImage(
-      systemSymbolName: "rectangle.on.rectangle.fill", accessibilityDescription: nil)
+    brand.image = clipStageAppIcon()
     brand.imageScaling = .scaleProportionallyUpOrDown
-    brand.contentTintColor = Ink.accent
     for item in [info, count, subhint, destination] { item.textColor = Ink.muted }
     mark.contentTintColor = Ink.accent
     mark.imageScaling = .scaleProportionallyUpOrDown
@@ -160,8 +158,8 @@ final class PreviewText: NSTextView {
     count.textColor = .secondaryLabelColor
     let brandGroup = stack([brand, title])
     brandGroup.spacing = 8
-    brand.widthAnchor.constraint(equalToConstant: 23).isActive = true
-    brand.heightAnchor.constraint(equalToConstant: 23).isActive = true
+    brand.widthAnchor.constraint(equalToConstant: 26).isActive = true
+    brand.heightAnchor.constraint(equalToConstant: 26).isActive = true
     let actions = stack([longShot, camera, windowShot, toolbarDivider(), above, mini, prefs])
     actions.spacing = 5
     let top = stack([brandGroup, owner.search, actions])

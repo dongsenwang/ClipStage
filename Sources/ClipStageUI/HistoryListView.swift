@@ -45,14 +45,8 @@ import ClipStageKit
     switch clip.kind {
     case "image":
       guard let png = data.first(where: { $0.0.hasSuffix("public.png") })?.1,
-            let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation else { return [] }
-      let item = NSPasteboardItem()
-      item.setData(png, forType: .png)
-      item.setData(tiff, forType: .tiff)
-      if let url = try? PNGExport.materialize(png) {
-        item.setString(url.absoluteString, forType: .fileURL)
-      }
-      return [item]
+            let url = try? PNGExport.materialize(png) else { return [] }
+      return [URL(fileURLWithPath: url.path) as NSURL]
     case "files":
       return PasteboardWriter.nativeFileURLs(data)
     default:
@@ -214,9 +208,12 @@ private final class HistoryCell: NSTableCellView {
 }
 final class HistoryTable: NSTableView {
   func exportWriters() -> [(Int, NSPasteboardWriting)] {
-    selectedRowIndexes.flatMap { row in
-      (writersForRow?(row) ?? []).map { (row, $0) }
+    let exports = selectedRowIndexes.map { row in (row, writersForRow?(row) ?? []) }
+    let text = exports.compactMap { _, writers in writers.count == 1 ? writers.first as? NSString : nil }
+    if exports.count > 1, let first = exports.first, text.count == exports.count {
+      return [(first.0, text.map { $0 as String }.joined(separator: "\n") as NSString)]
     }
+    return exports.flatMap { row, writers in writers.map { (row, $0) } }
   }
 
   var writersForRow: ((Int) -> [NSPasteboardWriting])?
@@ -242,15 +239,18 @@ final class HistoryTable: NSTableView {
       let items = exportWriters().map { index, writer in
         let item = NSDraggingItem(pasteboardWriter: writer)
         let rowFrame = rect(ofRow: index)
-        let snapshot = bitmapImageRepForCachingDisplay(in: rowFrame)
-        if let snapshot { cacheDisplay(in: rowFrame, to: snapshot) }
-        item.setDraggingFrame(rowFrame, contents: snapshot)
+        let image = NSImage(size: rowFrame.size)
+        if let snapshot = bitmapImageRepForCachingDisplay(in: rowFrame) {
+          cacheDisplay(in: rowFrame, to: snapshot)
+          image.addRepresentation(snapshot)
+        }
+        item.setDraggingFrame(rowFrame, contents: image)
         return item
       }
       guard !items.isEmpty else { return }
       beganDragging()
-      if let startDrag { startDrag(items, event) }
-      else { beginDraggingSession(with: items, event: event, source: self) }
+      if let startDrag { startDrag(items, down) }
+      else { beginDraggingSession(with: items, event: down, source: self) }
       return
     }
   }

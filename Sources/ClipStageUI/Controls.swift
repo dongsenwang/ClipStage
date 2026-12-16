@@ -4,6 +4,14 @@ import ClipStageCore
 import ClipStageStore
 import os
 
+@MainActor func clipStageAppIcon() -> NSImage {
+  if let url = Bundle.main.url(forResource: "ClipStage", withExtension: "icns"),
+     let image = NSImage(contentsOf: url) { return image }
+  // SwiftPM self-tests run outside an application bundle.
+  if Bundle.main.bundleURL.pathExtension != "app",
+     let image = NSImage(contentsOfFile: "Resources/Brand/AppIcon.svg") { return image }
+  return NSApplication.shared.applicationIconImage
+}
 @MainActor package func report(_ error: Error) {
   Logger(subsystem: "app.clipstage.mac", category: "app").error(
     "Operation failed: \(error.localizedDescription,privacy:.private)")

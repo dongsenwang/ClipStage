@@ -32,10 +32,11 @@ import AppKit
         }
         let objects = groups.keys.sorted().compactMap { groups[$0] }
         guard let first = objects.first, first.setString("", forType: PasteboardPoller.marker) else { return false }
-        if objects.count == 1, let png = first.data(forType: .png),
-           let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation,
-           first.data(forType: .tiff) == nil {
-            first.setData(tiff, forType: .tiff)
+        for item in objects {
+            if let png = item.data(forType: .png), item.data(forType: .tiff) == nil,
+               let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
         }
         board.clearContents()
         return board.writeObjects(objects)
@@ -96,7 +97,7 @@ extension PasteboardWriter {
         }
     }
 
-    package static func batch(_ clips: [Assets]) throws -> [Assets] {
+    package static func batch(_ clips: [Assets], automatic: Bool = false) throws -> [Assets] {
         guard clips.count > 1 else { return clips }
         let all = combined(clips)
         if all.allSatisfy({ split($0.0).1 == .string }) {
@@ -105,11 +106,27 @@ extension PasteboardWriter {
                 return [[(NSPasteboard.PasteboardType.string.rawValue, Data(lines.joined(separator: "\n").utf8))]]
             }
         }
-        let media = clips.map { clip -> Assets? in
-            let files = fileURLs(clip)
-            if !files.isEmpty { return files }
-            let png = clip.filter { split($0.0).1 == .png }.sorted { split($0.0).0 < split($1.0).0 }
-            return png.isEmpty ? nil : png
+        let files = clips.map(fileURLs)
+        if files.allSatisfy({ !$0.isEmpty }) { return [combined(files)] }
+
+        let images = clips.map { clip in
+            clip.filter { split($0.0).1 == .png }.sorted { split($0.0).0 < split($1.0).0 }
+        }
+        if automatic {
+            // A destination that accepts pixels may be unable to open a private PNG path.
+            return clips.indices.map { index in
+                if !files[index].isEmpty { return files[index] }
+                guard !images[index].isEmpty else { return clips[index] }
+                return clips[index].filter {
+                    let type = split($0.0).1
+                    return type == .png || type == .tiff
+                }
+            }
+        }
+
+        let media: [Assets?] = clips.indices.map { index in
+            if !files[index].isEmpty { return files[index] }
+            return images[index].isEmpty ? nil : images[index]
         }
         if media.allSatisfy({ $0 != nil }) {
             let urls = try media.compactMap { $0 }.flatMap { clip in

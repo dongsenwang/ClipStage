@@ -240,15 +240,19 @@ extension MainPanel {
     defaults.removeObject(forKey: "ocrLanguage")
     defaults.removeObject(forKey: "translationTarget")
     print("PASS OCR and translation setting routes")
+    guard let brand = workspace.brand.image?.tiffRepresentation,
+          brand == clipStageAppIcon().tiffRepresentation,
+          workspace.brand.frame.width == 26
+    else { print("FAIL shared app icon"); throw CocoaError(.fileReadUnknown) }
     let generalBeforeDrag = NSPasteboard.general.changeCount
     guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" }),
-          let pictureWriter = list.dragWriters(for: pictureIndex).first as? NSPasteboardItem,
-          let png = pictureWriter.data(forType: .png), NSBitmapImageRep(data: png) != nil,
-          let tiff = pictureWriter.data(forType: .tiff), NSBitmapImageRep(data: tiff) != nil,
-          let file = pictureWriter.string(forType: .fileURL).flatMap(URL.init(string:)),
-          try Data(contentsOf: file) == png,
+          let writer = list.dragWriters(for: pictureIndex).first as? NSURL,
+          writer.isFileURL, writer.host == nil, writer.pathExtension == "png",
+          let path = writer.path,
+          let png = try store.assets(for: list.rows[pictureIndex].id).first(where: { $0.0 == "public.png" })?.1,
+          try Data(contentsOf: URL(fileURLWithPath: path)) == png,
           NSPasteboard.general.changeCount == generalBeforeDrag
-    else { print("FAIL image drag"); throw CocoaError(.fileReadUnknown) }
+    else { print("FAIL native image drag"); throw CocoaError(.fileReadUnknown) }
     let area = CGRect(x: -1200, y: 40, width: 1100, height: 800)
     let outside = CGRect(x: 3000, y: -300, width: 1800, height: 500)
     guard ScreenRecovery.clamp(outside, to: area) == CGRect(x: -1200, y: 40, width: 1100, height: 500)
@@ -538,18 +542,31 @@ extension MainPanel {
     guard list.table.exportWriters().count == fixtures.count + 2, list.table.selectedRowIndexes == pair,
           NSPasteboard.general.changeCount == generationBefore,
           let link = list.rows.firstIndex(where: { $0.isLink }) else { throw CocoaError(.fileReadUnknown) }
+    let textRows = IndexSet([colorIndex, link])
+    list.table.selectRowIndexes(textRows, byExtendingSelection: false)
+    let textWriters = list.table.exportWriters()
+    guard textWriters.count == 1,
+          (textWriters.first?.1 as? NSString) as String? == textRows.compactMap({ list.rows[$0].text }).joined(separator: "\n"),
+          NSPasteboard.general.changeCount == generationBefore
+    else { print("FAIL combined text drag"); throw CocoaError(.fileReadUnknown) }
     let dragBoardChange = poller.board.changeCount
     let clickPreference = defaults.object(forKey: "singleClickPaste")
     defaults.set(true, forKey: "singleClickPaste")
     list.select(fileIndex)
     var draggedItems = 0
-    list.table.startDrag = { items, _ in draggedItems = items.count }
+    var nativeDragImage = false
+    list.table.startDrag = { items, down in
+      draggedItems = items.count
+      nativeDragImage = down.type == .leftMouseDown && items.allSatisfy {
+        $0.imageComponents?.first?.contents is NSImage
+      }
+    }
     defer { list.table.startDrag = nil }
     try clickTestRow(fileIndex, movement: 4)
     list.table.startDrag = nil
     list.table.endedDragging()
     defaults.set(clickPreference, forKey: "singleClickPaste")
-    guard draggedItems == fixtures.count, list.table.selectedRowIndexes == [fileIndex],
+    guard nativeDragImage, draggedItems == fixtures.count, list.table.selectedRowIndexes == [fileIndex],
           isVisible, poller.board.changeCount == dragBoardChange,
           NSPasteboard.general.changeCount == generationBefore
     else { print("FAIL single-row drag tracking"); throw CocoaError(.fileReadUnknown) }
@@ -565,7 +582,7 @@ extension MainPanel {
     try render(colorPreview, "color-preview")
     hoverDetail.dismiss()
     filter()
-    print("PASS drag representations, screen clamp and swatch")
+    print("PASS shared app icon, native drag images, combined text drag, screen clamp and swatch")
     try verifyClickPreference()
     let table = list.table
     let multiGeneration = poller.board.changeCount

@@ -611,19 +611,19 @@ import ClipStageStore
       guard clips.allSatisfy({ !$0.isEmpty }) else { throw CocoaError(.fileReadUnknown) }
       let board = poller.board
       let target = targetApp
-      var steps: [PasteboardWriter.Assets]
-      if plain {
-        guard let text = PasteboardWriter.plainText(clips) else { NSSound.beep(); return }
-        steps = [text]
-      } else {
-        steps = try PasteboardWriter.batch(clips)
-      }
       #if STORE_BUILD
         let automatic = false
       #else
         let automatic = board.name == .general && Perm.accessibility.isGranted
           && target != nil && target != .current && target?.isTerminated == false
       #endif
+      var steps: [PasteboardWriter.Assets]
+      if plain {
+        guard let text = PasteboardWriter.plainText(clips) else { NSSound.beep(); return }
+        steps = [text]
+      } else {
+        steps = try PasteboardWriter.batch(clips, automatic: automatic)
+      }
       if !automatic && steps.count > 1 { steps = [PasteboardWriter.combined(steps)] }
       guard PasteboardWriter.write(steps[0], to: board) else { throw CocoaError(.fileWriteUnknown) }
       var generation = board.changeCount
