@@ -28,8 +28,7 @@ extension CaptureLanguages {
 
 
 extension MainPanel {
-  // Drive AppKit's row action, including hit testing and tracking through mouse-up.
-  package func clickTestRow(_ index: Int, count: Int = 1) throws {
+  package func clickTestRow(_ index: Int, count: Int = 1, movement: CGFloat = 0) throws {
     guard poller.board.name != .general, list.rows.indices.contains(index) else {
       throw CocoaError(.fileReadNoPermission)
     }
@@ -40,14 +39,15 @@ extension MainPanel {
     func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
       guard
         let event = NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
+          with: type, location: NSPoint(x: point.x + (type == .leftMouseDown ? 0 : movement), y: point.y), modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
           context: nil, eventNumber: 1, clickCount: count, pressure: 1)
       else { throw CocoaError(.fileReadUnknown) }
       return event
     }
     let down = try mouse(.leftMouseDown)
-    NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
+    if movement < 4 { NSApp.postEvent(try mouse(.leftMouseUp), atStart: true) }
+    if movement > 0 { NSApp.postEvent(try mouse(.leftMouseDragged), atStart: true) }
     table.mouseDown(with: down)
   }
 
@@ -58,7 +58,7 @@ extension MainPanel {
     let generation = poller.board.changeCount
     let expected = list.rows[1]
     defaults.set(false, forKey: key)
-    try clickTestRow(1)
+    try clickTestRow(1, movement: 3)
     guard isVisible, list.selected?.id == expected.id, poller.board.changeCount == generation else {
       print("FAIL preview click", list.table.selectedRow, isKeyWindow)
       throw CocoaError(.fileReadUnknown)
@@ -153,11 +153,13 @@ extension MainPanel {
     defaults.removeObject(forKey: "translationTarget")
     print("PASS OCR and translation setting routes")
     let generalBeforeDrag = NSPasteboard.general.changeCount
-    func dragItem(_ index: Int) -> NSPasteboardWriting? {
-      list.table.dataSource?.tableView?(list.table, pasteboardWriterForRow: index)
-    }
     guard let pictureIndex = list.rows.firstIndex(where: { $0.kind == "image" }),
-          (dragItem(pictureIndex) as? NSURL)?.pathExtension == "png", NSPasteboard.general.changeCount == generalBeforeDrag
+          let pictureWriter = list.dragWriters(for: pictureIndex).first as? NSPasteboardItem,
+          let png = pictureWriter.data(forType: .png), NSBitmapImageRep(data: png) != nil,
+          let tiff = pictureWriter.data(forType: .tiff), NSBitmapImageRep(data: tiff) != nil,
+          let file = pictureWriter.string(forType: .fileURL).flatMap(URL.init(string:)),
+          try Data(contentsOf: file) == png,
+          NSPasteboard.general.changeCount == generalBeforeDrag
     else { print("FAIL image drag"); throw CocoaError(.fileReadUnknown) }
     let area = CGRect(x: -1200, y: 40, width: 1100, height: 800)
     let outside = CGRect(x: 3000, y: -300, width: 1800, height: 500)
@@ -438,16 +440,31 @@ extension MainPanel {
     let generationBefore = NSPasteboard.general.changeCount
     guard let colorIndex = list.rows.firstIndex(where: { $0.text == "#12ABEF" }),
           let fileIndex = list.rows.firstIndex(where: { $0.kind == "files" }),
-          (dragItem(fileIndex) as? NSURL)?.isFileURL == true,
-          (dragItem(colorIndex) as? NSString) == "#12ABEF",
+          list.dragWriters(for: fileIndex).compactMap({ $0 as? NSURL }).map(\.absoluteString)
+            == fixtures.map(\.absoluteString),
+          (list.dragWriters(for: colorIndex).first as? NSString) == "#12ABEF",
           NSPasteboard.general.changeCount == generationBefore else { print("FAIL drag"); throw CocoaError(.fileReadUnknown) }
     guard let imageIndex = list.rows.firstIndex(where: { $0.kind == "image" }) else { throw CocoaError(.fileReadUnknown) }
     let pair = IndexSet([fileIndex, colorIndex, imageIndex])
     list.table.selectRowIndexes(pair, byExtendingSelection: false)
-    guard list.table.exportWriters().count == 3, list.table.selectedRowIndexes == pair,
-          (dragItem(imageIndex) as? NSURL)?.pathExtension == "png",
+    guard list.table.exportWriters().count == fixtures.count + 2, list.table.selectedRowIndexes == pair,
           NSPasteboard.general.changeCount == generationBefore,
           let link = list.rows.firstIndex(where: { $0.isLink }) else { throw CocoaError(.fileReadUnknown) }
+    let dragBoardChange = poller.board.changeCount
+    let clickPreference = defaults.object(forKey: "singleClickPaste")
+    defaults.set(true, forKey: "singleClickPaste")
+    list.select(fileIndex)
+    var draggedItems = 0
+    list.table.startDrag = { items, _ in draggedItems = items.count }
+    defer { list.table.startDrag = nil }
+    try clickTestRow(fileIndex, movement: 4)
+    list.table.startDrag = nil
+    list.table.endedDragging()
+    defaults.set(clickPreference, forKey: "singleClickPaste")
+    guard draggedItems == fixtures.count, list.table.selectedRowIndexes == [fileIndex],
+          isVisible, poller.board.changeCount == dragBoardChange,
+          NSPasteboard.general.changeCount == generationBefore
+    else { print("FAIL single-row drag tracking"); throw CocoaError(.fileReadUnknown) }
     list.select(link)
     guard workspace.info.stringValue.contains("developer.apple.com"),
           let destination = workspace.text.textStorage?.attribute(.link, at: 0, effectiveRange: nil) as? URL,

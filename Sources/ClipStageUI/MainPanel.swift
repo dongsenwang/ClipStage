@@ -151,16 +151,16 @@ import ClipStageStore
   // AppKit also changes selection during search, reload and keyboard navigation.
   // Only a click on a real row may commit a paste.
   @objc private func clickHistory(_ table: NSTableView) {
-    guard defaults.bool(forKey: "singleClickPaste"), list.table.plainMouseClick else { return }
+    guard defaults.bool(forKey: "singleClickPaste") else { return }
     commitClick(table)
   }
   @objc private func doubleClickHistory(_ table: NSTableView) {
     commitClick(table)
   }
   private func commitClick(_ table: NSTableView) {
-    guard list.table.plainMouseClick, table.numberOfSelectedRows == 1,
+    guard let clicked = list.table.committedClickRow, table.numberOfSelectedRows == 1,
       isVisible, attachedSheet == nil, workspace.first == nil,
-      table.clickedRow >= 0, table.clickedRow == table.selectedRow
+      clicked == table.selectedRow
     else { return }
     paste()
   }

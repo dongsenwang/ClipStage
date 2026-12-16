@@ -1,4 +1,3 @@
-// One item per file, with the marker attached before publishing to avoid a second write.
 import AppKit
 
 @MainActor package enum PasteboardWriter {
@@ -16,12 +15,12 @@ import AppKit
     {
         let files = fileURLs(assets)
         if files.count == assets.count, !files.isEmpty {
-            let urls = files.compactMap { String(data: $0.1, encoding: .utf8).flatMap(URL.init(string:)) }
+            let urls = nativeFileURLs(files)
             guard urls.count == files.count else { return false }
-            let metadata = NSPasteboardItem()
-            guard metadata.setString("", forType: PasteboardPoller.marker) else { return false }
             board.clearContents()
-            return board.writeObjects(urls.map { $0 as NSURL } + [metadata as NSPasteboardWriting])
+            // Add the marker to the current write without creating a non-file item.
+            return board.writeObjects(urls)
+                && board.setString("", forType: PasteboardPoller.marker)
         }
         var groups = [Int: NSPasteboardItem]()
         for (key, data) in assets {
@@ -34,13 +33,9 @@ import AppKit
         let objects = groups.keys.sorted().compactMap { groups[$0] }
         guard let first = objects.first, first.setString("", forType: PasteboardPoller.marker) else { return false }
         if objects.count == 1, let png = first.data(forType: .png),
-           let image = NSBitmapImageRep(data: png) {
-            if first.data(forType: .tiff) == nil, let tiff = image.tiffRepresentation {
-                first.setData(tiff, forType: .tiff)
-            }
-            if first.string(forType: .fileURL) == nil, let url = try? PNGExport.materialize(png) {
-                first.setString(url.absoluteString, forType: .fileURL)
-            }
+           let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation,
+           first.data(forType: .tiff) == nil {
+            first.setData(tiff, forType: .tiff)
         }
         board.clearContents()
         return board.writeObjects(objects)
@@ -91,6 +86,14 @@ extension PasteboardWriter {
             guard split(key).1 == .fileURL, let raw = String(data: bytes, encoding: .utf8), let url = URL(string: raw) else { return false }
             return url.isFileURL && !url.path.isEmpty && ((url.host ?? "").isEmpty || url.host == "localhost")
         }.sorted { split($0.0).0 < split($1.0).0 }
+    }
+
+    package static func nativeFileURLs(_ assets: Assets) -> [NSURL] {
+        fileURLs(assets).compactMap { _, bytes in
+            guard let raw = String(data: bytes, encoding: .utf8),
+                  let url = URL(string: raw) else { return nil }
+            return URL(fileURLWithPath: url.path) as NSURL
+        }
     }
 
     package static func batch(_ clips: [Assets]) throws -> [Assets] {

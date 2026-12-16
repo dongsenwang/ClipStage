@@ -255,15 +255,23 @@ import ClipStageStore
   let picture = try ClipPayload.image(image)
   let imageBytes = picture.assets[0].1
   let legacy = NSPasteboard.PasteboardType("NSFilenamesPboardType")
-  check(PasteboardWriter.write([("public.file-url", Data("file:///sample.pdf".utf8))], to: board)
-    && (board.propertyList(forType: legacy) as? [String]) == ["/sample.pdf"]
+  let fileChange = board.changeCount
+  let nativePaths = ["/sample.pdf", "/sample 2.txt"]
+  check(PasteboardWriter.write([
+    ("public.file-url", Data("file://localhost/sample.pdf".utf8)),
+    ("1:public.file-url", Data("file:///sample%202.txt".utf8)),
+  ], to: board)
+    && board.pasteboardItems?.map { $0.string(forType: .fileURL) }
+       == nativePaths.map { URL(fileURLWithPath: $0).absoluteString }
+    && (board.propertyList(forType: legacy) as? [String]) == nativePaths
     && board.types?.contains(PasteboardPoller.marker) == true,
-    "原生文件 URL 包含传统路径列表与内部标记")
+    "原生文件 URL 规范化并保留完整路径列表，无额外标记条目")
+  check(board.changeCount == fileChange + 1, "标记文件批次只增加一次 changeCount")
   check(PasteboardWriter.write(picture.assets, to: board)
     && board.data(forType: .png) == imageBytes && board.data(forType: .tiff) != nil
-    && board.string(forType: .fileURL)?.hasSuffix(".png") == true
-    && board.types?.contains(PasteboardPoller.marker) == true,
-    "单图同时提供 PNG、TIFF 与文件 URL")
+    && board.pasteboardItems?.count == 1
+    && Set(board.pasteboardItems?.first?.types ?? []) == [.png, .tiff, PasteboardPoller.marker],
+    "单图仅提供 PNG、TIFF 与内部标记")
   let framed = withUnsafeBytes(of: UInt64(imageBytes.count).bigEndian) { Data($0) } + imageBytes
   check(
     picture.fingerprint == Fingerprint.digest(types: ["public.png"], payload: framed), "流式哈希兼容旧库")

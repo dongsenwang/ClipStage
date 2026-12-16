@@ -163,8 +163,8 @@
 "截图、拼接、对比和文字识别按需启动" = "Capture, stitching, stages and text recognition run on demand.";
 "跟随系统" = "System";
 "界面语言" = "Language";
-"单击历史条目立即粘贴" = "Single-click a history item to paste";
-"单击历史条目立即复制" = "Single-click a history item to copy";
+"单击历史条目立即粘贴" = "Paste a history item on click release";
+"单击历史条目立即复制" = "Copy a history item on click release";
 "点选内容区或拖动框选" = "Click a region or drag to select";
 "自动选区" = "Auto selection";
 "请在同一个窗口内框选滚动区域" = "Select a scrolling area inside one window";

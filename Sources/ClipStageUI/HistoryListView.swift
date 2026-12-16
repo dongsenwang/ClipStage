@@ -38,6 +38,30 @@ import ClipStageKit
   var selected: ClipRow? {
     rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
   }
+  func dragWriters(for row: Int) -> [NSPasteboardWriting] {
+    guard rows.indices.contains(row) else { return [] }
+    let clip = rows[row]
+    let data = assets(clip.id)
+    switch clip.kind {
+    case "image":
+      guard let png = data.first(where: { $0.0.hasSuffix("public.png") })?.1,
+            let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation else { return [] }
+      let item = NSPasteboardItem()
+      item.setData(png, forType: .png)
+      item.setData(tiff, forType: .tiff)
+      if let url = try? PNGExport.materialize(png) {
+        item.setString(url.absoluteString, forType: .fileURL)
+      }
+      return [item]
+    case "files":
+      return PasteboardWriter.nativeFileURLs(data)
+    default:
+      guard let bytes = PasteboardWriter.plainText([data])?.first?.1 ?? clip.text.map({ Data($0.utf8) }),
+            let value = String(data: bytes, encoding: .utf8) else { return [] }
+      return [value as NSString]
+    }
+  }
+
   var assets: (String) -> [(String, Data)] = { _ in [] }
   private lazy var source = DragSource(tableView: table) {
     [weak self] table, _, index, id in
@@ -121,6 +145,7 @@ import ClipStageKit
     table.delegate = self
     table.setDraggingSourceOperationMask(.copy, forLocal: false)
     table.setDraggingSourceOperationMask([], forLocal: true)
+    table.writersForRow = { [weak self] row in self?.dragWriters(for: row) ?? [] }
     source.owner = self
     table.style = .plain
     table.allowsMultipleSelection = true
@@ -189,21 +214,30 @@ private final class HistoryCell: NSTableCellView {
 }
 final class HistoryTable: NSTableView {
   func exportWriters() -> [(Int, NSPasteboardWriting)] {
-    selectedRowIndexes.compactMap { index in
-      guard let writer = dataSource?.tableView?(self, pasteboardWriterForRow: index) else { return nil }
-      return (index, writer)
+    selectedRowIndexes.flatMap { row in
+      (writersForRow?(row) ?? []).map { (row, $0) }
     }
   }
 
+  var writersForRow: ((Int) -> [NSPasteboardWriting])?
+  private(set) var committedClickRow: Int?
+  var startDrag: (([NSDraggingItem], NSEvent) -> Void)?
+
   private func trackSelectedDrag(_ down: NSEvent, clicked: Int) {
     guard let window else { return }
+    if !isRowSelected(clicked) { selectRowIndexes([clicked], byExtendingSelection: false) }
     while let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
-      if event.type == .leftMouseUp {
-        selectRowIndexes([clicked], byExtendingSelection: false)
-        return
-      }
       let dx = event.locationInWindow.x - down.locationInWindow.x
       let dy = event.locationInWindow.y - down.locationInWindow.y
+      if event.type == .leftMouseUp {
+        guard hypot(dx, dy) < 4 else { return }
+        selectRowIndexes([clicked], byExtendingSelection: false)
+        committedClickRow = clicked
+        defer { committedClickRow = nil }
+        let clickAction = down.clickCount == 2 ? doubleAction : action
+        if let clickAction { sendAction(clickAction, to: target) }
+        return
+      }
       guard hypot(dx, dy) >= 4 else { continue }
       let items = exportWriters().map { index, writer in
         let item = NSDraggingItem(pasteboardWriter: writer)
@@ -215,7 +249,8 @@ final class HistoryTable: NSTableView {
       }
       guard !items.isEmpty else { return }
       beganDragging()
-      beginDraggingSession(with: items, event: event, source: self)
+      if let startDrag { startDrag(items, event) }
+      else { beginDraggingSession(with: items, event: event, source: self) }
       return
     }
   }
@@ -240,9 +275,8 @@ final class HistoryTable: NSTableView {
   }
   // Use the initiating event, not global modifier state left by the panel shortcut.
   private(set) var exporting = false
-  func beganDragging() { plainMouseClick = false; exporting = true }
+  func beganDragging() { exporting = true }
   func endedDragging() { exporting = false }
-  private(set) var plainMouseClick = false
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
     resetRange()
@@ -254,15 +288,11 @@ final class HistoryTable: NSTableView {
       return
     }
     let clicked = row(at: convert(event.locationInWindow, from: nil))
-    if event.type == .leftMouseDown, clicked >= 0, isRowSelected(clicked), numberOfSelectedRows > 1,
+    if event.type == .leftMouseDown, clicked >= 0,
        event.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty {
       trackSelectedDrag(event, clicked: clicked)
       return
     }
-    plainMouseClick = numberOfSelectedRows <= 1 &&
-      event.type == .leftMouseDown
-      && event.modifierFlags.intersection([.control, .command, .option, .shift]).isEmpty
-    defer { plainMouseClick = false }
     super.mouseDown(with: event)
   }
 
@@ -287,24 +317,7 @@ extension HistoryListView: NSTableViewDelegate {
 private final class DragSource: NSTableViewDiffableDataSource<Int, String> {
   weak var owner: HistoryListView?
   @MainActor @objc func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-    guard let owner, let id = itemIdentifier(forRow: row),
-          let clip = owner.rows.first(where: { $0.id == id }) else { return nil }
-    let data = owner.assets(id)
-    switch clip.kind {
-    case "image":
-      guard let png = data.first(where: { $0.0.hasSuffix("public.png") }),
-            let url = try? PNGExport.materialize(png.1) else { return nil }
-      return url as NSURL
-    case "files":
-      guard let file = PasteboardWriter.fileURLs(data).first,
-            let raw = String(data: file.1, encoding: .utf8),
-            let url = URL(string: raw) else { return nil }
-      return url as NSURL
-    default:
-      guard let text = PasteboardWriter.plainText([data])?.first?.1 ?? clip.text.map({ Data($0.utf8) }),
-            let value = String(data: text, encoding: .utf8) else { return nil }
-      return value as NSString
-    }
+    owner?.dragWriters(for: row).first
   }
   @MainActor @objc func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                                  willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
