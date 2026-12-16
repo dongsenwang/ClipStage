@@ -301,6 +301,135 @@ extension MainPanel {
     print("PASS clipboard matrix: 3 trigger modes × 3 entry routes × 4 selections, plus arrow sync")
   }
 
+  package func verifyHistoryRangeAndMarquee() throws {
+    let board = poller.board
+    guard board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
+    let saved = defaults.object(forKey: PasteTriggerMode.key)
+    let table = list.table
+    let beforeGeneral = NSPasteboard.general.changeCount
+    var exported = false
+    table.startDrag = { _, _ in exported = true }
+    defer {
+      table.startDrag = nil
+      close()
+      defaults.set(saved, forKey: PasteTriggerMode.key)
+      refreshPasteTrigger()
+    }
+    let prefix = "clipstage-range-marquee-"
+    for index in 0..<5 {
+      let text = prefix + String(index)
+      _ = try ClipPayload(kind: "text", text: text,
+                          assets: [("public.utf8-plain-text", Data(text.utf8))]).save(store, source: nil)
+    }
+    func open(_ mode: PasteTriggerMode) throws {
+      if isVisible { close() }
+      defaults.set(mode.rawValue, forKey: PasteTriggerMode.key)
+      refreshPasteTrigger()
+      toggle()
+      search.stringValue = prefix
+      filter()
+      contentView?.layoutSubtreeIfNeeded()
+      list.layoutSubtreeIfNeeded()
+      table.layoutSubtreeIfNeeded()
+      guard list.rows.count == 5 else { throw CocoaError(.fileReadUnknown) }
+    }
+    func key(_ type: NSEvent.EventType, _ code: UInt16) throws -> NSEvent {
+      guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: windowNumber, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
+      else { throw CocoaError(.fileReadUnknown) }
+      return event
+    }
+    func mouse(_ type: NSEvent.EventType, _ point: NSPoint, flags: NSEvent.ModifierFlags) throws -> NSEvent {
+      guard let event = NSEvent.mouseEvent(with: type, location: table.convert(point, to: nil),
+        modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw CocoaError(.fileReadUnknown) }
+      return event
+    }
+    func point(_ index: Int, x: CGFloat = 80) -> NSPoint { .init(x: x, y: table.rect(ofRow: index).midY) }
+    func text(in range: ClosedRange<Int>) -> String {
+      range.compactMap { list.rows[$0].text }.joined(separator: "\n")
+    }
+    func drag(from start: NSPoint, to end: NSPoint, flags: NSEvent.ModifierFlags, cancel: Bool = false) throws {
+      guard table.visibleRect.contains(start), table.visibleRect.contains(end) else {
+        print("FAIL marquee fixture bounds", start, end, table.visibleRect)
+        throw CocoaError(.fileReadUnknown)
+      }
+      if cancel {
+        NSApp.postEvent(try key(.keyDown, 53), atStart: true)
+      } else {
+        NSApp.postEvent(try mouse(.leftMouseUp, end, flags: flags), atStart: true)
+      }
+      NSApp.postEvent(try mouse(.leftMouseDragged, end, flags: flags), atStart: true)
+      sendEvent(try mouse(.leftMouseDown, start, flags: flags))
+    }
+
+    for mode in [PasteTriggerMode.confirm, .doubleClick] {
+      try open(mode)
+      try clickTestRow(0)
+      try sendEvent(mouse(.leftMouseDown, point(3), flags: .shift))
+      guard table.selectedRowIndexes == IndexSet(integersIn: 0...3),
+            board.string(forType: .string) == text(in: 0...3) else {
+        print("FAIL shift extension", mode.rawValue); throw CocoaError(.fileReadUnknown)
+      }
+      try sendEvent(mouse(.leftMouseDown, point(1), flags: .shift))
+      guard table.selectedRowIndexes == [0, 1], table.selectionAnchor == 0,
+            board.string(forType: .string) == text(in: 0...1) else {
+        print("FAIL shift contraction", mode.rawValue); throw CocoaError(.fileReadUnknown)
+      }
+    }
+
+    try open(.auto)
+    list.select(0)
+    let expectedShift = text(in: 0...3)
+    let generation = board.changeCount
+    try sendEvent(mouse(.leftMouseDown, point(3), flags: .shift))
+    try waitForDesignState("Shift batch ready to paste") {
+      firstResponder === table && table.selectedRowIndexes == IndexSet(integersIn: 0...3)
+        && modifierPasteSelection == (0...3).map { list.rows[$0].id }
+        && NSEvent.pressedMouseButtons == 0
+    }
+    guard board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
+    sendEvent(try key(.flagsChanged, 56))
+    guard !isVisible, board.string(forType: .string) == expectedShift else {
+      print("FAIL Shift release"); throw CocoaError(.fileReadUnknown)
+    }
+
+    try open(.confirm)
+    let last = table.rect(ofRow: 4)
+    let empty = NSPoint(x: 42, y: last.maxY + 8)
+    guard table.row(at: empty) == -1 else { throw CocoaError(.fileReadUnknown) }
+    try drag(from: empty, to: point(2, x: 120), flags: [])
+    guard isVisible, table.marqueeRect == nil,
+          table.selectedRowIndexes == IndexSet(integersIn: 2...4),
+          board.string(forType: .string) == text(in: 2...4) else {
+      print("FAIL empty area marquee", table.selectedRowIndexes); throw CocoaError(.fileReadUnknown)
+    }
+    try drag(from: point(1), to: point(3, x: 120), flags: .option)
+    guard isVisible, table.marqueeRect == nil, table.selectedRowIndexes == [1, 2, 3],
+          board.string(forType: .string) == text(in: 1...3) else {
+      print("FAIL Option marquee"); throw CocoaError(.fileReadUnknown)
+    }
+    let rightEdge = table.rect(ofRow: 0).maxX - 8
+    try drag(from: point(0, x: rightEdge), to: point(2), flags: [])
+    guard isVisible, table.marqueeRect == nil, table.selectedRowIndexes == [0, 1, 2],
+          board.string(forType: .string) == text(in: 0...2), !exported else {
+      print("FAIL trailing margin marquee"); throw CocoaError(.fileReadUnknown)
+    }
+    let beforeCancel = board.changeCount
+    try drag(from: point(1), to: point(3, x: 120), flags: .option, cancel: true)
+    guard isVisible, table.marqueeRect == nil, table.selectedRowIndexes == [0, 1, 2],
+          board.changeCount == beforeCancel else { throw CocoaError(.fileReadUnknown) }
+
+    try open(.auto)
+    let expectedMarquee = text(in: 1...2)
+    try drag(from: point(1), to: point(2, x: 120), flags: .option)
+    guard !isVisible, table.marqueeRect == nil, board.string(forType: .string) == expectedMarquee,
+          !exported, NSPasteboard.general.changeCount == beforeGeneral
+    else { print("FAIL auto marquee or clipboard isolation"); throw CocoaError(.fileReadUnknown) }
+    print("PASS Shift click anchor, modifier release, marquee hit testing, cancel and export isolation")
+  }
+
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
     guard poller.board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
     let payload = "clipstage-qr-check"

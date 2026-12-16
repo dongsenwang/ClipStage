@@ -458,6 +458,7 @@ import ScreenCaptureKit
         if CommandLine.arguments.contains("--render") {
             try capture.verifyOverlay(render)
             try panel.exerciseDesign(render)
+            try panel.verifyHistoryRangeAndMarquee()
             guard let external = NSWorkspace.shared.runningApplications.first(where: {
                 $0.processIdentifier != NSRunningApplication.current.processIdentifier && !$0.isTerminated
                     && $0.activationPolicy == .regular

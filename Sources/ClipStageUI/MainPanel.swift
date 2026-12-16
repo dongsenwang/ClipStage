@@ -83,7 +83,7 @@ import ClipStageStore
   let toast = ToastHUD()
   var pasteTrigger: PasteTriggerMode { PasteTriggerMode.read(defaults) }
   private(set) var modifierPasteSelection: [String]?
-  private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control]
+  private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control, .shift]
 
   private var selectedHistory: [ClipRow] {
     list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
@@ -153,6 +153,20 @@ import ClipStageStore
     list.table.target = self
     list.table.action = #selector(clickHistory(_:))
     list.table.doubleAction = #selector(doubleClickHistory(_:))
+    list.table.modifierSelectionCommitted = { [weak self] in
+      guard let self else { return }
+      modifierPasteSelection = nil
+      if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2 {
+        modifierPasteSelection = selectedHistory.map(\.id)
+      } else {
+        syncExplicitSelection()
+      }
+    }
+    list.table.marqueeCommitted = { [weak self] in
+      guard let self else { return }
+      if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2 { paste() }
+      else { syncExplicitSelection() }
+    }
     let menu = NSMenu()
     for (title, action) in [
       ("粘贴 ↩", #selector(paste)), ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
@@ -385,18 +399,11 @@ import ClipStageStore
       hoverDetail.dismiss()
       if escape { return }
     }
-    if event.type == .leftMouseDown, !selectionKeys.isEmpty, attachedSheet == nil, mini == nil {
+    if event.type == .leftMouseDown,
+       !selectionKeys.isEmpty || event.modifierFlags.contains(.option), attachedSheet == nil, mini == nil {
       let point = list.table.convert(event.locationInWindow, from: nil)
-      if list.table.visibleRect.contains(point), list.table.row(at: point) >= 0 {
-        let selectionBefore = list.table.selectedRowIndexes
+      if list.table.visibleRect.contains(point) {
         list.table.mouseDown(with: event)
-        if list.table.selectedRowIndexes != selectionBefore {
-          if canAutomaticallyPaste, list.table.numberOfSelectedRows >= 2 {
-            modifierPasteSelection = selectedHistory.map(\.id)
-          } else {
-            syncExplicitSelection()
-          }
-        }
         return
       }
     }
@@ -551,11 +558,7 @@ import ClipStageStore
       default: break
       }
     }
-    let shiftSelect = event.type == .leftMouseDown && event.modifierFlags.contains(.shift)
-      && mini == nil && list.table.visibleRect.contains(list.table.convert(event.locationInWindow, from: nil))
-    let before = list.table.selectedRowIndexes
     super.sendEvent(event)
-    if shiftSelect && list.table.selectedRowIndexes != before { syncExplicitSelection() }
   }
   var current: ClipRow? {
     list.selected
@@ -577,10 +580,12 @@ import ClipStageStore
   @objc func selectAllHistory() {
     makeFirstResponder(list.table)
     list.table.selectAll(nil)
+    list.table.setSelectionAnchor(list.table.selectedRowIndexes.first)
   }
   @objc func invertSelection() {
     let indexes = IndexSet(integersIn: list.rows.indices).subtracting(list.table.selectedRowIndexes)
     list.table.selectRowIndexes(indexes, byExtendingSelection: false)
+    list.table.setSelectionAnchor(indexes.first)
   }
   @objc func demote() {
     let selected = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }

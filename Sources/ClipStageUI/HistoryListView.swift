@@ -154,10 +154,16 @@ import ClipStageKit
     hasVerticalScroller = true
     documentView = table
   }
+  override func tile() {
+    super.tile()
+    guard documentView === table, table.frame.height < contentSize.height else { return }
+    table.setFrameSize(.init(width: table.frame.width, height: contentSize.height))
+  }
+
   func show(_ items: [ClipRow], select id: String? = nil, query: String = "") {
     let queryChanged = self.query != query
     self.query = query
-    table.resetRange()
+    table.resetSelectionAnchor()
     let prior = rowByID
     rows = items
     rowByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
@@ -170,12 +176,14 @@ import ClipStageKit
         return item.id
       })
     source.apply(snapshot, animatingDifferences: false)
+    tile()
     if !items.isEmpty { select(items.firstIndex { $0.id == id } ?? 0) }
   }
   func select(_ n: Int) {
     guard !rows.isEmpty else { return }
     let i = min(rows.count - 1, max(0, n))
     table.selectRowIndexes([i], byExtendingSelection: false)
+    table.setSelectionAnchor(i)
     table.scrollRowToVisible(i)
   }
 }
@@ -208,6 +216,16 @@ private final class HistoryCell: NSTableCellView {
     note.frame = .init(x: 50, y: 8, width: max(0, bounds.width - 64), height: 17)
   }
 }
+private final class HistoryMarquee: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    Ink.accent.withAlphaComponent(0.14).setFill()
+    bounds.fill()
+    Ink.accent.withAlphaComponent(0.78).setStroke()
+    NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+  }
+}
+
 final class HistoryTable: NSTableView {
   func exportWriters() -> [(Int, NSPasteboardWriting)] {
     let exports = selectedRowIndexes.map { row in (row, writersForRow?(row) ?? []) }
@@ -221,10 +239,17 @@ final class HistoryTable: NSTableView {
   var writersForRow: ((Int) -> [NSPasteboardWriting])?
   private(set) var committedClickRow: Int?
   var startDrag: (([NSDraggingItem], NSEvent) -> Void)?
+  var modifierSelectionCommitted: (() -> Void)?
+  var marqueeCommitted: (() -> Void)?
+  private var marquee: HistoryMarquee?
+  var marqueeRect: NSRect? { marquee?.frame }
+  private(set) var selectionAnchor: Int?
+  private var rangeCursor: Int?
 
   private func trackSelectedDrag(_ down: NSEvent, clicked: Int) {
     guard let window else { return }
     if !isRowSelected(clicked) { selectRowIndexes([clicked], byExtendingSelection: false) }
+    setSelectionAnchor(clicked)
     while let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
       let dx = event.locationInWindow.x - down.locationInWindow.x
       let dy = event.locationInWindow.y - down.locationInWindow.y
@@ -263,35 +288,148 @@ final class HistoryTable: NSTableView {
   override func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
     endedDragging()
   }
-  private var rangeEnds: (anchor: Int, cursor: Int)?
-  func resetRange() { rangeEnds = nil }
+  func setSelectionAnchor(_ row: Int?) {
+    selectionAnchor = row
+    rangeCursor = nil
+  }
+
+  func resetSelectionAnchor() { setSelectionAnchor(nil) }
+
+  override func selectRowIndexes(_ indexes: IndexSet, byExtendingSelection extend: Bool) {
+    super.selectRowIndexes(indexes, byExtendingSelection: extend)
+    setSelectionAnchor(selectedRow >= 0 ? selectedRow : nil)
+  }
+
+  private var anchorRow: Int {
+    if let selectionAnchor, (0..<numberOfRows).contains(selectionAnchor) { return selectionAnchor }
+    return max(0, selectedRow)
+  }
+
+  private func selectRange(to row: Int) {
+    let anchor = anchorRow
+    let range = min(anchor, row)...max(anchor, row)
+    selectRowIndexes(IndexSet(integersIn: range), byExtendingSelection: false)
+    selectionAnchor = anchor
+    rangeCursor = row
+  }
+
   func extendSelection(by delta: Int) {
     guard numberOfRows > 0 else { return }
-    let start = max(0, selectedRow)
-    let (anchor, cursor) = rangeEnds ?? (start, start)
-    let end = min(numberOfRows - 1, max(0, cursor + delta))
-    let range = min(anchor, end)...max(anchor, end)
-    selectRowIndexes(IndexSet(integersIn: range), byExtendingSelection: false)
-    rangeEnds = (anchor, end)
+    let end = min(numberOfRows - 1, max(0, (rangeCursor ?? anchorRow) + delta))
+    selectRange(to: end)
     scrollRowToVisible(end)
   }
+
+  private func updateMarquee(from origin: NSPoint, to point: NSPoint) {
+    let rect = NSRect(x: min(origin.x, point.x), y: min(origin.y, point.y),
+                      width: max(1, abs(point.x - origin.x)), height: max(1, abs(point.y - origin.y)))
+    if let marquee {
+      marquee.frame = rect
+      marquee.needsDisplay = true
+    } else {
+      let view = HistoryMarquee(frame: rect)
+      view.setAccessibilityElement(false)
+      addSubview(view, positioned: .above, relativeTo: nil)
+      marquee = view
+    }
+    let rows = rows(in: rect)
+    let hits = IndexSet((rows.location..<NSMaxRange(rows)).filter { self.rect(ofRow: $0).intersects(rect) })
+    if hits != selectedRowIndexes { selectRowIndexes(hits, byExtendingSelection: false) }
+  }
+
+  private func trackMarquee(_ down: NSEvent, clicked: Int) {
+    guard let window else { return }
+    let origin = convert(down.locationInWindow, from: nil)
+    let previous = selectedRowIndexes
+    let previousAnchor = selectionAnchor
+    var drag: NSEvent?
+    var completed = false
+    defer {
+      let active = marquee != nil
+      marquee?.removeFromSuperview()
+      marquee = nil
+      if completed && active {
+        setSelectionAnchor(selectedRowIndexes.first)
+        if !selectedRowIndexes.isEmpty { marqueeCommitted?() }
+      } else if active {
+        selectRowIndexes(previous, byExtendingSelection: false)
+        setSelectionAnchor(previousAnchor)
+      }
+    }
+    while window.isVisible {
+      guard let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged, .keyDown],
+        until: Date().addingTimeInterval(0.04), inMode: .eventTracking, dequeue: true) else {
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { return }
+        if let drag {
+          _ = autoscroll(with: drag)
+          updateMarquee(from: origin, to: convert(drag.locationInWindow, from: nil))
+        }
+        continue
+      }
+      if event.type == .keyDown {
+        if event.keyCode == 53 { return }
+        continue
+      }
+      if event.type == .leftMouseUp {
+        if marquee != nil {
+          updateMarquee(from: origin, to: convert(event.locationInWindow, from: nil))
+          completed = true
+        } else if clicked >= 0 {
+          // A click in the trailing margin still behaves like a click on the row.
+          selectRowIndexes([clicked], byExtendingSelection: false)
+          setSelectionAnchor(clicked)
+          if !down.modifierFlags.contains(.option) {
+            committedClickRow = clicked
+            defer { committedClickRow = nil }
+            let clickAction = down.clickCount == 2 ? doubleAction : action
+            if let clickAction { sendAction(clickAction, to: target) }
+          }
+        }
+        return
+      }
+      let dx = event.locationInWindow.x - down.locationInWindow.x
+      let dy = event.locationInWindow.y - down.locationInWindow.y
+      guard marquee != nil || hypot(dx, dy) >= 4 else { continue }
+      drag = event
+      if !visibleRect.contains(convert(event.locationInWindow, from: nil)) {
+        _ = autoscroll(with: event)
+      }
+      updateMarquee(from: origin, to: convert(event.locationInWindow, from: nil))
+    }
+  }
+
   // Use the initiating event, not global modifier state left by the panel shortcut.
   private(set) var exporting = false
   func beganDragging() { exporting = true }
   func endedDragging() { exporting = false }
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
-    resetRange()
-    if event.type == .leftMouseDown, !event.modifierFlags.intersection([.control, .command]).isEmpty {
-      let index = row(at: convert(event.locationInWindow, from: nil))
-      guard index >= 0 else { return }
-      if isRowSelected(index) { deselectRow(index) }
-      else { selectRowIndexes([index], byExtendingSelection: true) }
+    guard event.type == .leftMouseDown else { super.mouseDown(with: event); return }
+    let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
+    let point = convert(event.locationInWindow, from: nil)
+    let clicked = row(at: point)
+    if flags.contains(.option) {
+      trackMarquee(event, clicked: clicked)
       return
     }
-    let clicked = row(at: convert(event.locationInWindow, from: nil))
-    if event.type == .leftMouseDown, clicked >= 0,
-       event.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty {
+    if clicked >= 0 && !flags.intersection([.command, .control, .shift]).isEmpty {
+      let before = selectedRowIndexes
+      if flags.contains(.shift) {
+        selectRange(to: clicked)
+      } else {
+        if isRowSelected(clicked) { deselectRow(clicked) }
+        else { selectRowIndexes([clicked], byExtendingSelection: true) }
+        setSelectionAnchor(clicked)
+      }
+      if selectedRowIndexes != before { modifierSelectionCommitted?() }
+      return
+    }
+    let trailing = clicked >= 0 && point.x >= rect(ofRow: clicked).maxX - 16
+    if flags.isEmpty && (clicked < 0 || trailing) {
+      trackMarquee(event, clicked: clicked)
+      return
+    }
+    if flags.isEmpty && clicked >= 0 {
       trackSelectedDrag(event, clicked: clicked)
       return
     }
@@ -302,7 +440,10 @@ final class HistoryTable: NSTableView {
     let index = row(at: convert(event.locationInWindow, from: nil))
     guard index >= 0 else { return nil }
     guard event.type != .leftMouseDown || !event.modifierFlags.contains(.control) else { return nil }
-    if !isRowSelected(index) { selectRowIndexes([index], byExtendingSelection: false) }
+    if !isRowSelected(index) {
+      selectRowIndexes([index], byExtendingSelection: false)
+      setSelectionAnchor(index)
+    }
     return super.menu(for: event)
   }
 }
@@ -311,7 +452,6 @@ extension HistoryListView: NSTableViewDelegate {
     table.enumerateAvailableRowViews { view, index in
       (view.view(atColumn: 0) as? HistoryCell)?.chosen = self.table.selectedRowIndexes.contains(index)
     }
-    table.resetRange()
     changed()
   }
 }
