@@ -6,6 +6,28 @@
 
 左击菜单栏图标打开主面板，右击可快速发起截图、关闭全部对比窗、打开设置或退出。支持简体中文与 English 界面切换（跟随系统或手动指定）。
 
+## 下载与安装
+
+[v0.2.7（构建 13）发布页](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.7)提供 [Apple 芯片版 DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.7/ClipStage-0.2.7-build13-arm64.dmg)，需要 macOS 14 或更高版本。
+
+1. 下载并打开 DMG，把 `ClipStage.app` 拖到镜像中的「应用程序」快捷方式。升级时先从菜单栏退出旧版 ClipStage。
+2. 从 Finder 的「应用程序」打开 ClipStage。打开后在菜单栏点 ClipStage 图标，或按 `⌥⌘V` 打开主面板。
+3. 发布包使用 `ClipStage Local Dev` 本地开发证书签名，未通过 Apple 公证。若 macOS 提示无法验证开发者，核对来源和下方 SHA-256 后，可在「系统设置 → 隐私与安全性」找到 ClipStage，选择「仍要打开」并确认。在仍提供该入口的较旧 macOS 上，也可尝试在 Finder 中按住 Control 点按应用，再选择「打开」。从 macOS 15 Sequoia 起，使用「隐私与安全性」步骤。自行构建时采用 ad-hoc 签名的包也可能遇到这类提示。 [Apple 支持](https://support.apple.com/en-us/102445) · [Sequoia 变更说明](https://developer.apple.com/news/?id=saqachfa)
+
+构建 13 的 DMG SHA-256
+
+```text
+e5063551f038d461602369dd870d0ce08bfb35f836ba803b0ce7079606f56939
+```
+
+## 界面预览
+
+![主面板，显示历史项和独立标记栏](docs/screenshots/marks-panel.png)
+
+![悬浮对比窗，显示演示文本](docs/screenshots/floating-comparison.png)
+
+![截图编辑器，显示合成截图与标注工具](docs/screenshots/screenshot-editor.png)
+
 ## 核心特性
 
 ### 剪贴板历史与智能去重
@@ -17,8 +39,8 @@
 ### 独立标记列（收藏快照）
 - **独立快照存储**：在历史列表将常用内容加入「标记」栏后独立存为快照，原条目被挤出、清空未置顶或过期清理后标记仍完整可用；文件类标记保存本地路径引用，原文件移动或删除时给出清晰提示。
 - **行内一键切换**：列表每行常驻空心/实心书签图标，直接点击即可切换标记态（不触发粘贴、拖拽或改写剪贴板），同时支持右键菜单、预览栏按钮与 `⇧⌘M` 批量标记。
-- **同内容实时映射**：标记列按内容哈希去重，历史中所有同内容条目同步亮起标记态，取消后同步消失；与「置顶」并存不合并。
-- **新增上限与保护**：可在「设置 → 通用 → 标记上限」配置 10–200（默认 50），仅拦截新增、永不截断展示、调低不删已有；多选取消标记先弹确认，支持在标记栏按 `⌘Z` 撤销最近一次取消。
+- **同内容实时映射**：标记按内容哈希去重，缺少可用哈希时使用精确指纹。命中同一标记的历史条目同步显示或取消标记态；与「置顶」并存不合并。
+- **新增上限与保护**：可在「设置 → 通用 → 标记上限」配置 10–200（默认 50），仅拦截新增、永不截断展示、调低不删已有；多选取消标记先弹确认。在标记栏点击书签取消后，可按 `⌘Z` 恢复最近一次取消。
 - **复制口径**：标记列单条显式复制/粘贴自然进入历史，多选批量复制/粘贴不逐条回入历史。
 
 ### 悬浮对比窗与独立预览
@@ -58,7 +80,7 @@
 ## 系统要求与构建
 
 - **系统**：macOS 14.0+（离线翻译需 macOS 26+ 及对应系统语言包）
-- **工具链**：Swift 5.9+（Xcode 或 Command Line Tools）
+- **源码构建**：使用带 macOS 26 或更新 SDK 的 Xcode 或 Command Line Tools。SwiftPM 清单的工具版本为 5.9。
 
 ```sh
 # 1. Release 编译
@@ -70,15 +92,16 @@ swift run clipstage-checks
 # 3. 打包应用包（未指定 CODE_SIGN_IDENTITY 时使用 ad-hoc 签名）
 ./Scripts/build_app.sh preview
 
-# 如需固定签名身份以便升级时保留 TCC 权限：
+# 可为开发包选择固定签名身份，更新时系统仍可能要求重新授权
 CODE_SIGN_IDENTITY="Your Signing Identity" ./Scripts/build_app.sh preview
 
-# 4. 可选：构建沙盒验证包 / 生成 DMG 安装镜像
+# 4. 可选：构建沙盒验证包
 ./Scripts/build_app.sh store
-./Scripts/package_preview.sh
 ```
 
-> 隔离渲染自测：`.build/release/ClipStage --self-test --render`（使用临时数据库与独立命名剪贴板，不注入真实按键、不改正式数据）。
+`./Scripts/package_preview.sh` 用于将已安装在 `/Applications/ClipStage.app` 的应用打包成 DMG。
+
+隔离渲染自测可运行 `.build/release/ClipStage --self-test --render`，使用临时数据库和独立命名剪贴板，界面事件限于测试窗口。
 
 ## 架构概览
 
