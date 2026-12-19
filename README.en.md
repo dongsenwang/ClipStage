@@ -30,7 +30,9 @@ e5063551f038d461602369dd870d0ce08bfb35f836ba803b0ce7079606f56939
 
 ## Core Features
 
-### Smart Actions and Screenshot Saving (0.2.8 build 15)
+### Smart Actions and Screenshot Saving (0.2.8 build 16)
+
+Select text in a text, plain-text file, or PDF preview and press ⌘C to copy it to History.
 
 - Select a text item in History or Marks and open **Smart Actions** from its context menu. Format a JSON object or array, trim leading and trailing whitespace, or change case. Copy the result or save it as a separate history item.
 - Screenshots enter History and can be opened in a floating comparison window. Use the bookmark button on the row or image window to keep a screenshot. History, Marks, and image comparison windows also offer **Save as PNG…**. An open window can save its image after the original history entry is removed.

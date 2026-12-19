@@ -67,6 +67,7 @@ private final class StageImage: NSImageView {
     if row.kind == "files" {
       scroll.hasVerticalScroller = false
       let files = FilePreview(frame: CGRect(origin: .zero, size: scroll.contentSize))
+      files.board = board
       files.autoresizingMask = [.width, .height]
       scroll.documentView = files
       files.display(row, assets: assets)

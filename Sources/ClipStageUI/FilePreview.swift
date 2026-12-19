@@ -1,7 +1,9 @@
 import AppKit
 import ClipStageStore
+import Darwin
 import PDFKit
 import QuickLookUI
+import UniformTypeIdentifiers
 
 // Keep the original file references. Preview only the active item, never launch another app.
 @MainActor final class FilePreview: NSView {
@@ -12,6 +14,57 @@ import QuickLookUI
   private var urls = [URL]()
   private(set) var index = 0
   private(set) var document: NSView?
+  var board: NSPasteboard?
+
+  func copySelection() -> Bool {
+    guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return false }
+    if let text = (document as? NSScrollView)?.documentView as? PreviewText {
+      return text.copySelection()
+    }
+    guard let board, let selection = (document as? PDFView)?.currentSelection?.string,
+          !selection.isEmpty else { return false }
+    return PreviewText.copy(selection, to: board)
+  }
+
+  private nonisolated static func readText(_ url: URL) -> String? {
+    let limit = 2 * 1024 * 1024
+    let ext = url.pathExtension.lowercased()
+    guard ext != "pdf" else { return nil }
+    if let type = UTType(filenameExtension: ext),
+       [UTType.pdf, .image, .audiovisualContent, .archive, .executable].contains(where: { type.conforms(to: $0) }) {
+      return nil
+    }
+    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+          values.isRegularFile == true, let size = values.fileSize, size <= limit else { return nil }
+    let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    defer { try? handle.close() }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_size <= limit else { return nil }
+    guard let data = try? handle.read(upToCount: limit + 1),
+          data.count <= limit, !data.contains(0) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  private func textDocument(_ value: String) -> NSScrollView {
+    let scroll = NSScrollView(frame: documentRect)
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    let text = PreviewText(frame: CGRect(origin: .zero, size: scroll.contentSize))
+    text.board = board
+    text.isEditable = false
+    text.isSelectable = true
+    text.isVerticallyResizable = true
+    text.autoresizingMask = [.width]
+    text.textContainer?.widthTracksTextView = true
+    text.textContainerInset = NSSize(width: 10, height: 8)
+    text.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    text.string = value
+    scroll.documentView = text
+    return scroll
+  }
   private var pending: Task<Void, Never>?
   private var revision = UUID()
   var current: URL? { urls.indices.contains(index) ? urls[index] : nil }
@@ -115,8 +168,9 @@ import QuickLookUI
     pending = Task { [weak self] in
       // Avoid touching every file when moving quickly through history with the keyboard.
       do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
-      let readable = await Task.detached(priority: .userInitiated) {
-        FileManager.default.isReadableFile(atPath: url.path)
+      let (readable, plainText) = await Task.detached(priority: .userInitiated) {
+        let readable = FileManager.default.isReadableFile(atPath: url.path)
+        return (readable, readable ? Self.readText(url) : nil)
       }.value
       guard !Task.isCancelled, let self, revision == ticket else { return }
       pending = nil
@@ -132,6 +186,8 @@ import QuickLookUI
         reader.document = pdf
         reader.autoScales = true
         view = reader
+      } else if let plainText {
+        view = textDocument(plainText)
       } else if let quick = QLPreviewView(frame: documentRect, style: .normal) {
         quick.autostarts = false
         quick.shouldCloseWithWindow = false

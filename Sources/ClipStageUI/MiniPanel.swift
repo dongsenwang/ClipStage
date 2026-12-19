@@ -23,6 +23,7 @@ import ClipStageKit
   init(_ panel: MainPanel) {
     self.panel = panel
     super.init(frame: .zero)
+    files.board = panel.poller.board
     panel.allowsToolTipsWhenApplicationIsInactive = true
     autoresizingMask = [.width, .height]
     let expand = tool("arrow.up.left.and.arrow.down.right", "展开主面板") { [weak panel] in

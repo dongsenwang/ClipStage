@@ -1091,7 +1091,7 @@ extension MainPanel {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let fixtures = ["Brief.pdf", "Notes.txt", "Missing.pdf"].map {
+    let fixtures = ["Brief.pdf", "Reference.png", "Missing.pdf"].map {
       folder.appendingPathComponent($0)
     }
     let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 540, height: 360))
@@ -1125,7 +1125,9 @@ extension MainPanel {
       print("FAIL pdf fixture")
       throw CocoaError(.fileReadUnknown)
     }
-    try "ClipStage sample notes".write(to: fixtures[1], atomically: true, encoding: .utf8)
+    guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { throw CocoaError(.fileWriteUnknown) }
+    try png.write(to: fixtures[1])
     _ = try ClipPayload.image(image).save(store, source: "synthetic")
     let samples = [
       ("Color", "#12ABEF"),
@@ -1231,7 +1233,7 @@ extension MainPanel {
     _ = table.menu(for: try event(0, .rightMouseDown, []))
     guard table.selectedRowIndexes == [0] else { throw CocoaError(.fileReadUnknown) }
     func historyKey(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-      let chars = [0: "a", 6: "z", 19: "é", 35: "p", 51: "\u{7f}", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
+      let chars = [0: "a", 6: "z", 8: "c", 19: "é", 35: "p", 51: "\u{7f}", 49: " ", 53: "\u{1b}", 36: "\r", 125: "\u{f701}"][Int(code)] ?? "\u{f700}"
       guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
@@ -1248,7 +1250,7 @@ extension MainPanel {
     workspace.first = list.rows[0]
     try historyKey(49, [])
     guard quickLookPanel?.isVisible == true, quickLookRowID == list.rows[0].id,
-          firstResponder === table, let preview = quickLookPanel else { print("FAIL preview open"); throw CocoaError(.fileReadUnknown) }
+          firstResponder === table, let preview = quickLookPanel, preview.allowsToolTipsWhenApplicationIsInactive else { print("FAIL preview open"); throw CocoaError(.fileReadUnknown) }
     guard preview.accessibilityIdentifier() == "history.quickLook" else { throw CocoaError(.fileReadUnknown) }
     try render(preview, "space-preview")
     try historyKey(125, [])
@@ -1456,6 +1458,41 @@ extension MainPanel {
     print("PASS Quick Look lifecycle across detached views and repeated mini history navigation")
     guard (workspace.files.document as? PDFView)?.document?.string?.contains("Design brief") == true
     else { throw CocoaError(.fileReadUnknown) }
+    let notes = folder.appendingPathComponent("Notes.txt")
+    try "ClipStage sample notes".write(to: notes, atomically: true, encoding: .utf8)
+    let noteAssets = [("0:public.file-url", Data(notes.absoluteString.utf8))]
+    func checkFileCopy(_ expected: String) throws {
+      guard poller.board.string(forType: .string) == expected,
+            poller.board.types?.contains(PasteboardPoller.marker) != true
+      else {
+        print("FAIL file selection copy", expected)
+        throw CocoaError(.fileReadUnknown)
+      }
+    }
+    func selectPDF(_ files: FilePreview) throws -> String {
+      guard let reader = files.document as? PDFView,
+            let selection = reader.document?.findString("Design brief", withOptions: []).first,
+            let expected = selection.string, !expected.isEmpty
+      else { throw CocoaError(.fileReadUnknown) }
+      reader.setCurrentSelection(selection, animate: false)
+      return expected
+    }
+    focusHistoryList()
+    let mainPDFSelection = try selectPDF(workspace.files)
+    try historyKey(8, .command)
+    try checkFileCopy(mainPDFSelection)
+    workspace.files.display(fileRow, assets: noteAssets)
+    try awaitPreview(workspace.files, NSScrollView.self)
+    guard let notesView = (workspace.files.document as? NSScrollView)?.documentView as? PreviewText,
+          notesView.string == "ClipStage sample notes", notesView.isSelectable, !notesView.isEditable
+    else { throw CocoaError(.fileReadUnknown) }
+    notesView.setSelectedRange(NSRange(location: 0, length: 9))
+    makeFirstResponder(notesView)
+    try historyKey(8, .command)
+    try checkFileCopy("ClipStage")
+    workspace.files.display(fileRow, assets: previewAssets)
+    try awaitPreview(workspace.files, PDFView.self)
+    print("PASS MainPanel Cmd-C copies UTF-8 file and PDF selections as plain text")
     try render(self, "files")
     let savedSelection = current?.id
     let generation = poller.board.changeCount
@@ -1502,6 +1539,14 @@ extension MainPanel {
       current?.id != viewers.windows[1].row.id
     else { throw CocoaError(.fileReadUnknown) }
     try awaitPreview(fileBody, PDFView.self)
+    let stagePDFSelection = try selectPDF(fileBody)
+    guard let fileCopyEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: 0, windowNumber: viewers.windows[0].windowNumber, context: nil, characters: "c",
+      charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8),
+      viewers.windows[0].performKeyEquivalent(with: fileCopyEvent)
+    else { throw CocoaError(.fileReadUnknown) }
+    try checkFileCopy(stagePDFSelection)
+    print("PASS StageWindow Cmd-C prioritizes PDF selection over copying the original file")
     try render(viewers.windows[0], "files-viewer")
     let oldWidth = fileBody.document?.frame.width ?? 0
     viewers.windows[0].setContentSize(.init(width: 560, height: 360))
@@ -1552,7 +1597,6 @@ extension MainPanel {
     poller.poll(source: "test")
     guard try store.activeClips(limit: 100) == activeBeforeMini, list.rows.map(\.id) == miniOrder
     else { throw CocoaError(.fileReadUnknown) }
-    let historyBefore = try store.activeClips(limit: 100)
     guard let selection = textStage.scroll.documentView as? NSTextView,
       let copyEvent = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: .command,
@@ -1563,13 +1607,13 @@ extension MainPanel {
     selection.setSelectedRange(NSRange(location: 0, length: 7))
     guard textStage.performKeyEquivalent(with: copyEvent),
       poller.board.string(forType: .string) == "Release",
-      poller.board.types?.contains(PasteboardPoller.marker) == true
+      poller.board.types?.contains(PasteboardPoller.marker) != true
     else { throw CocoaError(.fileReadUnknown) }
     poller.poll(source: "test")
-    guard try store.activeClips(limit: 100) == historyBefore else {
+    guard try store.activeClips(limit: 100).contains(where: { $0.text == "Release" }) else {
       throw CocoaError(.fileReadUnknown)
     }
-    print("PASS native text selection Cmd-C without recapture on isolated board")
+    print("PASS native text selection Cmd-C enters history on isolated board")
     viewers.windows[0].close()
     guard viewers.count == 1, viewers.windows[0].isVisible else {
       throw CocoaError(.fileReadUnknown)

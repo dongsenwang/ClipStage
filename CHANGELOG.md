@@ -4,12 +4,15 @@ All notable changes to ClipStage will be documented in this file.
 
 ## [0.2.8] - 2026-12-19
 
-Build 15.
+Build 16.
 
 - Add on-demand text actions to History and Marks. Format JSON, trim whitespace, or change case, then copy the result or save it as a separate history item.
 - Add PNG export to image entries in History and Marks and to floating image windows.
 - Let floating image windows bookmark their own snapshots after the original history entry is removed. Screenshots enter Marks only when the user bookmarks them.
 - Show descriptive tooltips in inactive panels and preserve image thumbnails when bookmarking a floating snapshot after history cleanup.
+
+- Capture text copied from preview selections in History. Enable selectable text in UTF-8 file previews and prioritize PDF selections when pressing ⌘C.
+- Show navigation tooltips in inactive Quick Look previews.
 
 ## [0.2.7] - 2026-12-19
 

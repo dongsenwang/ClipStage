@@ -37,10 +37,16 @@ enum Ink {
 }
 final class PreviewText: NSTextView {
   var board: NSPasteboard?
-  override func copy(_ sender: Any?) {
-    guard let board, selectedRange().length > 0 else { return }
+  override func copy(_ sender: Any?) { copySelection() }
+
+  @discardableResult func copySelection() -> Bool {
+    guard let board, selectedRange().length > 0 else { return false }
     let value = (string as NSString).substring(with: selectedRange())
-    PasteboardWriter.write([("public.utf8-plain-text", Data(value.utf8))], to: board)
+    return Self.copy(value, to: board)
+  }
+
+  static func copy(_ value: String, to board: NSPasteboard) -> Bool {
+    PasteboardWriter.write([("public.utf8-plain-text", Data(value.utf8))], to: board, markSource: false)
   }
 }
 @MainActor final class Workspace: NSView {
@@ -232,6 +238,7 @@ final class PreviewText: NSTextView {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     text.board = panel.poller.board
+    files.board = panel.poller.board
     text.isEditable = false
     text.isSelectable = true
     text.drawsBackground = false

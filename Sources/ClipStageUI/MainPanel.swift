@@ -71,6 +71,7 @@ import ClipStageStore
     let preview = HistoryQuickLook(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
     preview.hasShadow = true
+    preview.allowsToolTipsWhenApplicationIsInactive = true
     preview.level = level
     preview.hidesOnDeactivate = false
     preview.isReleasedWhenClosed = false
@@ -469,6 +470,15 @@ import ClipStageStore
     }
     if event.type == .keyDown {
       let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      if modifiers == .command, event.keyCode == 8, attachedSheet == nil,
+         (search.currentEditor() == nil || firstResponder !== search.currentEditor()) {
+        let quickFiles = (quickLookPanel?.contentView as? DetailScroll)?.documentView as? FilePreview
+        let files = quickFiles ?? mini?.files ?? workspace.files
+        if files.copySelection() || (firstResponder === workspace.text && workspace.text.copySelection()) {
+          toast.show(L("已复制"), near: self)
+          return
+        }
+      }
       if modifiers == .command, event.keyCode == 0, let field = search.currentEditor(), firstResponder === field {
         field.selectAll(nil)
         return

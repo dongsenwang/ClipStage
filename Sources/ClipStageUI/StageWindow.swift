@@ -605,7 +605,9 @@ private final class Handle: NSView {
         manager?.show(row, viewer: viewer)
         return true
       case 8:
-        if text.selectedRange().length > 0 { text.copy(nil) } else { copyAll() }
+        let copied = (scroll.documentView as? FilePreview)?.copySelection() == true
+          || (scroll.documentView === text && text.copySelection())
+        if copied { manager?.toast.show(L("已复制"), near: self) } else { copyAll() }
         return true
       default: break
       }
