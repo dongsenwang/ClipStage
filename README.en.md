@@ -6,6 +6,28 @@ A native macOS 14+ menu-bar clipboard history manager with an independent bookma
 
 Left-click the menu-bar icon to open the main panel; right-click for quick actions (screenshot, close all comparison windows, settings, quit). The interface supports Simplified Chinese and English (follow system or set manually).
 
+## Download and Install
+
+The [v0.2.7 release (build 13)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.7) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.7/ClipStage-0.2.7-build13-arm64.dmg) for macOS 14 or later.
+
+1. Open the downloaded DMG and drag `ClipStage.app` onto the **Applications** shortcut. When upgrading, quit the running copy from the menu bar first.
+2. Open ClipStage from **Applications** in Finder. Click the ClipStage menu-bar icon or press `⌥⌘V` to open the main panel.
+3. The release is signed with the local development certificate `ClipStage Local Dev` and has not been notarized by Apple. If macOS warns that it cannot verify the developer, verify the download source and SHA-256 below, then find ClipStage in **System Settings → Privacy & Security**, select **Open Anyway**, and confirm. On older macOS versions that offer it, you can Control-click the application in Finder and choose **Open**. On macOS 15 Sequoia and later, use **Privacy & Security**. Ad-hoc signed builds you compile locally can show a similar notice. [Apple Support](https://support.apple.com/en-us/102445) · [Sequoia change notes](https://developer.apple.com/news/?id=saqachfa)
+
+DMG SHA-256 for build 13
+
+```text
+e5063551f038d461602369dd870d0ce08bfb35f836ba803b0ce7079606f56939
+```
+
+## Screenshots
+
+![Main panel with clipboard history filters and the selected Marks tab](docs/screenshots/marks-panel.png)
+
+![Floating comparison window showing sample text](docs/screenshots/floating-comparison.png)
+
+![Screenshot editor showing a synthetic capture and annotation tools](docs/screenshots/screenshot-editor.png)
+
 ## Core Features
 
 ### Clipboard History with Smart Deduplication
@@ -16,9 +38,9 @@ Left-click the menu-bar icon to open the main panel; right-click for quick actio
 
 ### Independent Bookmark Column (Favorite Snapshots)
 - **Independent snapshot storage**: bookmarked items are stored as snapshots; they stay fully usable after the original entry is evicted, cleared, or expired. File bookmarks keep a local path reference and warn clearly if the file moves or disappears.
-- **One-click row toggle**: every history row has a hollow/filled bookmark icon; click to toggle without triggering paste, drag, or clipboard writes. Also available via context menu, preview pane, and `⇧⌘M` batch bookmarking.
-- **Live same-content mapping**: the bookmark column deduplicates by content hash; all history entries with identical content light up together and clear together when unbookmarked. Bookmarks coexist with pins; they are not merged.
-- **Add-limit protection**: configurable limit of 10–200 (default 50) in Settings → General → Bookmark Limit. The limit only blocks additions — it never truncates the display, and lowering it never deletes existing bookmarks. Batch unbookmarking asks for confirmation and supports `⌘Z` undo.
+- **One-click row toggle**: every row in History and Marks has a hollow or filled bookmark icon; click to toggle without triggering paste, drag, or clipboard writes. Also available via context menu, preview pane, and `⇧⌘M` batch bookmarking.
+- **Live same-content mapping**: bookmarks use a content hash when available and fall back to the exact fingerprint. History entries matching the same bookmark show and clear their icons together. Pins and bookmarks can appear on the same row.
+- **Add-limit protection**: configurable limit of 10–200 (default 50) in Settings → General → Bookmark Limit. The limit only blocks additions — it never truncates the display, and lowering it never deletes existing bookmarks. Batch unbookmarking asks for confirmation. In Marks, `⌘Z` restores the last unbookmark, including one performed with the inline button.
 - **Copy semantics**: single explicit copy/paste from the bookmark column enters history naturally; batch copy/paste does not re-enter item by item.
 
 ### Floating Comparison Windows and Preview
@@ -58,7 +80,7 @@ All four global hotkeys can be re-recorded with conflict detection in Settings �
 ## Requirements and Build
 
 - **System**: macOS 14.0+ (offline translation needs macOS 26+ and the matching system language pack)
-- **Toolchain**: Swift 5.9+ (Xcode or Command Line Tools)
+- **Building from source**: Xcode or Command Line Tools with the macOS 26 SDK or newer. The SwiftPM manifest declares tools version 5.9.
 
 ```sh
 # 1. Release build
@@ -70,15 +92,16 @@ swift run clipstage-checks
 # 3. Package the app (ad-hoc signing unless CODE_SIGN_IDENTITY is set)
 ./Scripts/build_app.sh preview
 
-# Fixed signing identity keeps TCC permissions across upgrades:
+# A fixed signing identity helps maintain continuity. macOS may ask for permissions again.
 CODE_SIGN_IDENTITY="Your Signing Identity" ./Scripts/build_app.sh preview
 
-# 4. Optional: sandboxed verification build / DMG installer
+# 4. Optional: sandboxed verification build
 ./Scripts/build_app.sh store
-./Scripts/package_preview.sh
 ```
 
-> Isolated render self-test: `.build/release/ClipStage --self-test --render` (temporary database and named clipboard; no synthetic keystrokes, no changes to real data).
+`./Scripts/package_preview.sh` packages the app already installed at `/Applications/ClipStage.app` into a DMG.
+
+Run `.build/release/ClipStage --self-test --render` for isolated rendering. It uses a temporary database and a dedicated named pasteboard and sends UI events only to its test windows.
 
 ## Architecture
 
