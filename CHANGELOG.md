@@ -4,7 +4,7 @@ All notable changes to ClipStage will be documented in this file.
 
 ## [0.2.8] - 2026-12-19
 
-Build 16.
+Build 17.
 
 - Add on-demand text actions to History and Marks. Format JSON, trim whitespace, or change case, then copy the result or save it as a separate history item.
 - Add PNG export to image entries in History and Marks and to floating image windows.
@@ -13,6 +13,7 @@ Build 16.
 
 - Capture text copied from preview selections in History. Enable selectable text in UTF-8 file previews and prioritize PDF selections when pressing ⌘C.
 - Show navigation tooltips in inactive Quick Look previews.
+- Enable text selection in JavaScript and TypeScript file previews.
 
 ## [0.2.7] - 2026-12-19
 

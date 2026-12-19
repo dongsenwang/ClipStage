@@ -30,7 +30,10 @@ import UniformTypeIdentifiers
     let limit = 2 * 1024 * 1024
     let ext = url.pathExtension.lowercased()
     guard ext != "pdf" else { return nil }
-    if let type = UTType(filenameExtension: ext),
+    // JavaScript UTIs may also be executable. The .ts extension can be either
+    // TypeScript source or a transport stream, so validate its bytes below.
+    if !["js", "mjs", "cjs", "ts", "mts", "cts", "tsx"].contains(ext),
+       let type = UTType(filenameExtension: ext), !type.conforms(to: .text),
        [UTType.pdf, .image, .audiovisualContent, .archive, .executable].contains(where: { type.conforms(to: $0) }) {
       return nil
     }

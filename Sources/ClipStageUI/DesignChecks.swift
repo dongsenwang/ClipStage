@@ -1490,6 +1490,31 @@ extension MainPanel {
     makeFirstResponder(notesView)
     try historyKey(8, .command)
     try checkFileCopy("ClipStage")
+    let sourceStore = try Store(databaseURL: folder.appendingPathComponent("source-selection.sqlite"))
+    let sourcePoller = PasteboardPoller(poller.board, defaults: defaults)
+    sourcePoller.onCopy = { payload, source in _ = try? payload.save(sourceStore, source: source) }
+    for (ext, identifier) in [("js", "javascript17"), ("mjs", "module17"), ("ts", "typescript17")] {
+      let source = folder.appendingPathComponent("Demo.\(ext)")
+      let body = "const \(identifier) = 17;"
+      try body.write(to: source, atomically: true, encoding: .utf8)
+      workspace.files.display(fileRow, assets: [("0:public.file-url", Data(source.absoluteString.utf8))])
+      try awaitPreview(workspace.files, NSScrollView.self)
+      guard let text = (workspace.files.document as? NSScrollView)?.documentView as? PreviewText,
+            text.string == body, text.isSelectable, !text.isEditable,
+            makeFirstResponder(text) else { print("FAIL source text and focus", ext, workspace.files.isHidden); throw CocoaError(.fileReadUnknown) }
+      text.setSelectedRange(NSRange(location: "const ".utf16.count, length: identifier.utf16.count))
+      try historyKey(8, .command)
+      try checkFileCopy(identifier)
+      sourcePoller.poll(source: "test")
+      guard try sourceStore.activeClips(limit: 100).contains(where: { $0.text == identifier })
+      else { print("FAIL source recapture", ext, poller.board.string(forType: .string) ?? "-"); throw CocoaError(.fileReadUnknown) }
+    }
+    let transportStream = folder.appendingPathComponent("Binary.ts")
+    try Data([0x47, 0x40, 0x00, 0x10]).write(to: transportStream)
+    workspace.files.display(fileRow, assets: [("0:public.file-url", Data(transportStream.absoluteString.utf8))])
+    try awaitPreview(workspace.files, QLPreviewView.self)
+    workspace.files.clear()
+    print("PASS JS, MJS and TS source selections enter history while binary TS uses Quick Look")
     workspace.files.display(fileRow, assets: previewAssets)
     try awaitPreview(workspace.files, PDFView.self)
     print("PASS MainPanel Cmd-C copies UTF-8 file and PDF selections as plain text")
