@@ -1,15 +1,17 @@
-# ClipStage macOS 工程结构
+# ClipStage 0.2.7（构建 10）macOS 工程结构
 
 本工程交付 macOS 菜单栏应用。其他平台各自维护应用包。Package.swift 的非 macOS 分支只提供共享领域模型，供其他工程引用。
 
 | SwiftPM 目标 | 目录 | 职责 |
 | --- | --- | --- |
 | ClipStageCore | Sources/ClipStageCore | 内容模型、采集规则、搜索、保留策略、SHA-256 指纹、滚动位移 |
-| ClipStageStore | Sources/ClipStageStore | Store.swift 中的 GRDB 迁移、资产与记录管理 |
+| ClipStageStore | Sources/ClipStageStore | GRDB 迁移、资产和记录管理、独立标记快照与容量守卫 |
 | ClipStageKit | Sources/ClipStageKit | 剪贴板、权限、热键、窗口采集、图像处理、拼接 |
 | ClipStageUI | Sources/ClipStageUI | AppKit 主面板、预览、悬浮对比、截图编辑、设置 |
 | ClipStage | Sources/ClipStage | 应用入口、单实例、生命周期和按需验收入口 |
 | ClipStageChecks | Sources/ClipStageChecks | 独立断言程序 clipstage-checks |
+
+标记通过 `mark` 和 `mark_asset` 存储独立快照。去重以内容哈希为先，并保留原指纹作为历史回填时的关联键。文件资产保存路径引用。主面板处理多选取消确认和一次撤销，撤销保留原标记时间。
 
 ## 本地验证
 

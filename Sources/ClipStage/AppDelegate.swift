@@ -149,6 +149,8 @@ import ScreenCaptureKit
     let poller: PasteboardPoller
     let shortcuts: Shortcuts
     private var preferences: SettingsWindow?
+    private let storageToast = ToastHUD()
+    private var lastCapacityNotice = Date.distantPast
     func recheck() {
         poller.restart()
         preferences?.recheck()
@@ -170,6 +172,7 @@ import ScreenCaptureKit
         settings.reset = { [weak self] in
             guard let self else { return }
             cancelEncodings()
+            history?.clearMarkUndo()
             stages.closeAll()
             if board.name == .general, LoginItem.isEnabled { do { try LoginItem.set(false) } catch { report(error) } }
             preferenceDomain.reset()
@@ -258,6 +261,7 @@ import ScreenCaptureKit
                         _ = try await payload.savePrepared(self.store, source: source, smart: smart)
                         self.schedule()
                     } catch is CancellationError { return }
+                    catch StorageRejection.database { self.showCapacityNotice() }
                     catch is StorageRejection { return }
                     catch { report(error) }
                 }
@@ -268,7 +272,8 @@ import ScreenCaptureKit
             do {
                 _ = try payload.save(store, source: source, smart: smart)
                 schedule()
-            } catch is StorageRejection { return }
+            } catch StorageRejection.database { showCapacityNotice() }
+            catch is StorageRejection { return }
             catch { report(error) }
         }
         item.button?.image = NSImage(
@@ -357,6 +362,22 @@ import ScreenCaptureKit
         defaults.removeObject(forKey: "textOnly")
         configure()
         guard poller.enabled.contains("public.png") else { throw CocoaError(.fileReadUnknown) }
+        if board.name != .general {
+            let previous = store.limits
+            var restricted = previous
+            restricted.enabled = true
+            restricted.hardBytes = 1
+            store.limits = restricted
+            board.clearContents()
+            board.setString("capacity rejection fixture", forType: .string)
+            poller.poll(source: nil)
+            store.limits = previous
+            guard storageToast.isVisible, try store.activeClips(limit: 1).isEmpty else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            storageToast.dismiss()
+            print("PASS capacity rejection displays capture feedback and leaves history empty")
+        }
         power(Notification(name:sleepEvents[1]))
         power(Notification(name:wakeEvents[0]))
         guard suspended.isEmpty else {throw CocoaError(.fileReadUnknown)}
@@ -634,6 +655,13 @@ import ScreenCaptureKit
                 poller.start()
             }
         }
+    }
+    private func showCapacityNotice() {
+        let now = Date()
+        guard now.timeIntervalSince(lastCapacityNotice) >= 5 else { return }
+        lastCapacityNotice = now
+        storageToast.show(L("存储空间不足，本次复制未收录。请取消旧标记或调整存储设置"),
+                          near: history.flatMap { $0.isVisible ? $0 : nil })
     }
     func schedule() {
         maintenance?.cancel()

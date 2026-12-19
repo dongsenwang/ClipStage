@@ -411,12 +411,13 @@ final class PreviewText: NSTextView {
     if let a = first, !panel.rows.contains(where: { $0.id == a.id }) { first = nil }
     let row = panel.list.selected
     let selectedCount = panel.list.table.numberOfSelectedRows
-    let title = String(format: L("删除选定（%d 项）"), selectedCount)
+    let title = String(format: L(panel.showingMarks ? "取消标记（%d 项）" : "删除选定（%d 项）"), selectedCount)
     removeSelected.title = title
     removeSelected.setAccessibilityLabel(title)
     removeSelected.isEnabled = selectedCount > 0
     invert.isEnabled = !panel.list.rows.isEmpty
     let menu = panel.list.table.menu
+    menu?.items.first(where: { $0.action == #selector(MainPanel.pin) })?.isHidden = panel.showingMarks
     menu?.items.last?.title = title
     menu?.items.last?.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemRed])
     #if STORE_BUILD
@@ -481,6 +482,12 @@ final class PreviewText: NSTextView {
     info.stringValue = row.isLink ? row.shortTitle : row.detail
     pin.image = NSImage(
       systemSymbolName: row.pinned ? "pin.fill" : "pin", accessibilityDescription: L("置顶或取消"))
+    if panel.showingMarks && row.kind == "files" {
+      let assets = (try? panel.store.assets(for: row.id)) ?? []
+      if !MainPanel.markFilesAvailable(assets) {
+        info.stringValue = L("原文件已移动或删除")
+      }
+    }
     pin.accentOpacity = row.pinned ? 0.16 : 0
     pin.contentTintColor = row.pinned ? Ink.accent : .labelColor
     let value = row.text ?? row.title

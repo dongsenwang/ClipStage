@@ -216,11 +216,17 @@ import ClipStageStore
     control.setAccessibilityLabel(L(label))
     control.identifier = .init(key)
     control.isContinuous = false
-    control.widthAnchor.constraint(equalToConstant: 240).isActive = true
-    let value = key == "opacity" ? "\(Int(control.doubleValue*100))%" : String(control.integerValue)
+    control.widthAnchor.constraint(equalToConstant: key == "markLimit" ? 155 : 240).isActive = true
+    let value: String
+    switch key {
+    case "opacity": value = "\(Int(control.doubleValue*100))%"
+    case "markLimit":
+      value = String(format: L("已标记 %d / 上限 %d"), (try? store.markCount()) ?? 0, control.integerValue)
+    default: value = String(control.integerValue)
+    }
     let n = caption(value, 13, .medium)
     n.alignment = .right
-    n.widthAnchor.constraint(equalToConstant: 46).isActive = true
+    n.widthAnchor.constraint(equalToConstant: key == "markLimit" ? 131 : 46).isActive = true
     return settingLine(
       key == "limit" ? "square.stack" : key == "days" ? "calendar" : "circle.lefthalf.filled",
       label,
@@ -487,7 +493,7 @@ import ClipStageStore
         for (i, name) in ["清空历史", "清空记录", "重置全部"].enumerated() {
           views.append(
             Button(name) { [weak self] in
-              guard let self, confirm(L(["将未置顶历史移入记录？超限的旧记录将永久删除。", "清空记录？", "永久清除所有条目并恢复默认设置？"][i])) else {
+              guard let self, confirm(L(["将未置顶历史移入记录？超限的旧记录将永久删除。", "清空记录？", "永久清除历史、记录和标记，并恢复默认设置？"][i])) else {
                 return
               }
               do {

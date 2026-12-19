@@ -521,7 +521,68 @@ extension MainPanel {
     guard list.rows.count == 2, list.rows.allSatisfy({ !$0.isMarked }) else { throw CocoaError(.fileReadUnknown) }
     try store.reset()
     reload()
+    clearMarkUndo()
     print("PASS Marks lane, duplicate badges, browse isolation and permanent unmark")
+  }
+
+  private func verifyMarkSafety() throws {
+    let type = NSPasteboard.PasteboardType.string.rawValue
+    let originalLimit = defaults.object(forKey: "markLimit")
+    let originalHistoryLimit = limit
+    let originalConfirm = confirmUnmark
+    defer {
+      defaults.set(originalLimit, forKey: "markLimit")
+      limit = originalHistoryLimit
+      confirmUnmark = originalConfirm
+      lanes.selectedSegment = 0
+      switchLane()
+      clearMarkUndo()
+    }
+    defaults.set(10, forKey: "markLimit")
+    limit = 20
+    for i in 0..<11 {
+      let text = "Batch mark fixture \(i)"
+      try store.ingest(kind: "text", title: text, text: text, assets: [(type, Data(text.utf8))],
+                       fingerprint: text, sourceBundle: nil, contentHash: nil, smart: false)
+    }
+    let url = store.dbURL.deletingLastPathComponent().appendingPathComponent("missing-mark-file")
+    let file = try store.ingest(kind: "files", title: "Missing file fixture", text: url.path,
+                                assets: [("public.file-url", Data(url.absoluteString.utf8))],
+                                fingerprint: "missing-file-fixture", sourceBundle: nil, contentHash: nil, smart: false)
+    try store.addMark(for: file.id, limit: 10, hash: { $0.contentHash })
+    reload()
+    list.table.selectRowIndexes(IndexSet(list.rows.indices.filter { list.rows[$0].kind == "text" }), byExtendingSelection: false)
+    toggleMark()
+    guard try store.markCount() == 10, list.rows.filter({ $0.kind == "text" && !$0.isMarked }).count == 2 else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    lanes.selectedSegment = 1
+    switchLane()
+    guard search.placeholderString?.hasPrefix(L("搜索标记")) == true,
+          list.table.menu?.items.first(where: { $0.action == #selector(pin) })?.isHidden == true,
+          let missing = list.rows.firstIndex(where: { $0.kind == "files" }) else { throw CocoaError(.fileReadUnknown) }
+    list.select(missing)
+    guard workspace.info.stringValue == L("原文件已移动或删除") else { throw CocoaError(.fileReadUnknown) }
+    let generation = poller.board.changeCount
+    copyOnly()
+    paste()
+    guard poller.board.changeCount == generation, isVisible else { throw CocoaError(.fileReadUnknown) }
+
+    list.table.selectRowIndexes([0, 1], byExtendingSelection: false)
+    var confirmations = 0
+    confirmUnmark = { _ in confirmations += 1; return false }
+    demote()
+    guard confirmations == 1, try store.markCount() == 10 else { throw CocoaError(.fileReadUnknown) }
+    confirmUnmark = { _ in confirmations += 1; return true }
+    let before = try store.marks()
+    demote()
+    guard confirmations == 2, try store.markCount() == 8 else { throw CocoaError(.fileReadUnknown) }
+    undoUnmark()
+    guard try store.marks() == before else { throw CocoaError(.fileReadUnknown) }
+    undoUnmark()
+    guard try store.markCount() == 10 else { throw CocoaError(.fileReadUnknown) }
+    try store.reset()
+    print("PASS mark bulk limit, missing file feedback, contextual menu, confirmation and one-step undo")
   }
 
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
@@ -547,6 +608,7 @@ extension MainPanel {
     try store.reset()
     toggle()
     try verifyMarksLane(render)
+    try verifyMarkSafety()
     try render(self, "empty")
     poller.pausedByUser = true
     workspace.update()

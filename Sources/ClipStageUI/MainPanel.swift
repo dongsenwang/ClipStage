@@ -88,6 +88,11 @@ import ClipStageStore
   var pasteTrigger: PasteTriggerMode { PasteTriggerMode.read(defaults) }
   private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control, .shift]
 
+  private var removedMarks: [Store.RemovedMark] = []
+  var confirmUnmark: (String) -> Bool = confirm
+
+  package func clearMarkUndo() { removedMarks.removeAll() }
+
   private var selectedHistory: [ClipRow] {
     list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
   }
@@ -202,15 +207,28 @@ import ClipStageStore
 
   private func selectionAssets(_ rows: [ClipRow], kind: PasteboardWriter.SelectionKind,
                                plain: Bool = false) throws -> PasteboardWriter.Assets {
-    try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) }, kind: kind, plain: plain)
+    let assets = try rows.map { try store.assets(for: $0.id) }
+    if showingMarks && kind == .files && assets.contains(where: { !Self.markFilesAvailable($0) }) {
+      throw MarkSelectionError.missingFile
+    }
+    return try PasteboardWriter.batch(assets, kind: kind, plain: plain)
   }
 
   private func writeToClipboard(_ assets: PasteboardWriter.Assets, markSource: Bool = true) throws {
     guard PasteboardWriter.write(assets, to: poller.board, markSource: markSource) else { throw CocoaError(.fileWriteUnknown) }
   }
 
+  private enum MarkSelectionError: Error { case missingFile }
+
+  static func markFilesAvailable(_ assets: PasteboardWriter.Assets) -> Bool {
+    let urls = PasteboardWriter.nativeFileURLs(assets)
+    return !urls.isEmpty && urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path ?? "") }
+  }
+
   private func reportSelectionError(_ error: Error) {
     switch error {
+    case MarkSelectionError.missingFile:
+      toast.show(L("原文件已移动或删除"), near: self)
     case PasteboardWriter.SelectionError.mixedKinds:
       toast.show(L("请选择同一类型的条目"), near: self)
     case PasteboardWriter.SelectionError.multipleImages:
@@ -360,7 +378,7 @@ import ClipStageStore
       let keys = try store.markedKeys()
       let fresh = try (showingMarks ? store.marks() : active).map { row in
         var row = row
-        row.isMarked = keys.contains(row.markKey)
+        row.isMarked = keys.contains(row.markKey) || keys.contains(row.fingerprint)
         return row
       }
       records.title = String(format: L("记录 %d 条"), recordCount)
@@ -475,7 +493,7 @@ import ClipStageStore
           return
         }
         if modifiers == .command, event.keyCode == 6, attachedSheet == nil {
-          if !event.isARepeat { undoRemoval() }
+          if !event.isARepeat { showingMarks ? undoUnmark() : undoRemoval() }
           return
         }
         if modifiers == .command && event.keyCode == 0 {
@@ -596,6 +614,7 @@ import ClipStageStore
     settings()
   }
   @objc func switchLane() {
+    search.placeholderString = L(showingMarks ? "搜索标记" : "搜索历史") + "  ⌘F"
     search.stringValue = ""
     filters.selectedSegment = 0
     closeQuickLook(focus: false)
@@ -606,19 +625,61 @@ import ClipStageStore
   }
 
   @objc func toggleMark() {
-    guard let row = current else { return }
+    let selected = selectedHistory
+    guard !selected.isEmpty else { return }
+    if selected.allSatisfy(\.isMarked) {
+      unmark(selected)
+      return
+    }
+    let configured = defaults.object(forKey: "markLimit") as? Int ?? 50
+    var added = 0
+    var full = false
+    defer { reload() }
     do {
-      if row.isMarked {
-        try store.removeMark(key: row.markKey)
-      } else {
-        let configured = defaults.object(forKey: "markLimit") as? Int ?? 50
-        if try store.addMark(for: row.id, limit: min(200, max(10, configured))) == .full {
-          toast.show(L("已达标记上限，请先取消旧标记"), near: self)
-          return
+      for row in selected where !row.isMarked {
+        switch try store.addMark(for: row.id, limit: min(200, max(10, configured)), hash: { $0.contentHash }) {
+        case .added: added += 1
+        case .alreadyMarked: break
+        case .full: full = true
         }
       }
+      if full {
+        let message = selected.count > 1
+          ? String(format: L("已标记 %d 条，其余因达上限未标记"), added)
+          : L("已达标记上限，请先取消旧标记")
+        toast.show(message, near: self)
+      }
+    } catch is StorageRejection {
+      toast.show(L("存储空间不足或条目过大，请先取消旧标记或调整存储设置"), near: self)
+    } catch { report(error) }
+  }
+
+  private func unmark(_ selected: [ClipRow]) {
+    if selected.count > 1 {
+      let title = String(format: L("确认取消 %d 项标记？"), selected.count)
+      busy = true
+      let confirmed = confirmUnmark(title)
+      busy = false
+      guard confirmed else { return }
+    }
+    do {
+      let removed = showingMarks ? try store.removeMarks(ids: selected.map(\.id)) : try store.removeMarks(for: selected)
+      guard !removed.isEmpty else { return }
+      removedMarks = removed
       reload()
-      if let index = list.rows.firstIndex(where: { $0.id == row.id }) { list.select(index) }
+      toast.show(L("已取消标记 · 在标记栏按 ⌘Z 撤销"), near: self)
+    } catch { report(error) }
+  }
+
+  func undoUnmark() {
+    guard !removedMarks.isEmpty else { return }
+    do {
+      try store.restoreMarks(removedMarks)
+      removedMarks.removeAll()
+      reload()
+      toast.show(L("已撤销取消标记"), near: self)
+    } catch is StorageRejection {
+      toast.show(L("存储空间不足或条目过大，请先取消旧标记或调整存储设置"), near: self)
     } catch { report(error) }
   }
 
@@ -647,13 +708,9 @@ import ClipStageStore
   @objc func demote() {
     let selected = list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
     guard !selected.isEmpty else { return }
+    if showingMarks { unmark(selected); return }
     let ids = selected.map(\.id)
     do {
-      if showingMarks {
-        try store.removeMarks(ids: ids)
-        reload()
-        return
-      }
       try store.demoteToRecord(ids)
       removedBatches.append((ids, Set(selected.filter(\.pinned).map(\.id))))
       if removedBatches.count > 20 { removedBatches.removeFirst() }

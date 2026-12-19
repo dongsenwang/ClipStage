@@ -1,19 +1,21 @@
 import AppKit
 
-@MainActor final class ToastHUD {
+@MainActor package final class ToastHUD {
   private var panel: NSPanel?
   private var timer: Timer?
-  var isVisible: Bool { panel?.isVisible == true }
+  package var isVisible: Bool { panel?.isVisible == true }
 
-  func show(_ message: String, near window: NSWindow) {
+  package init() {}
+
+  package func show(_ message: String, near window: NSWindow? = nil) {
     dismiss()
-    guard let area = (window.screen ?? cursorScreen())?.visibleFrame else { return }
+    guard let area = (window?.screen ?? cursorScreen())?.visibleFrame else { return }
     let label = NSTextField(labelWithString: message)
     label.font = .systemFont(ofSize: 12, weight: .semibold)
     label.textColor = .labelColor
     let size = NSSize(width: ceil(label.fittingSize.width) + 28, height: 30)
     let frame = ScreenRecovery.clamp(
-      CGRect(x: window.frame.midX - size.width / 2, y: window.frame.minY + 44,
+      CGRect(x: (window?.frame.midX ?? area.midX) - size.width / 2, y: (window?.frame.minY ?? area.midY) + 44,
              width: size.width, height: size.height), to: area)
     let hud = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: false)
@@ -26,7 +28,7 @@ import AppKit
     hud.collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary]
     hud.setAccessibilityIdentifier("feedback.toast")
     let body = surface(size.height / 2)
-    body.appearance = window.effectiveAppearance
+    body.appearance = window?.effectiveAppearance
     label.frame = CGRect(x: 14, y: (size.height - label.fittingSize.height) / 2,
                          width: size.width - 28, height: label.fittingSize.height)
     body.addSubview(label)
@@ -58,7 +60,7 @@ import AppKit
     if let timer { RunLoop.main.add(timer, forMode: .common) }
   }
 
-  func dismiss() {
+  package func dismiss() {
     timer?.invalidate()
     timer = nil
     panel?.orderOut(nil)

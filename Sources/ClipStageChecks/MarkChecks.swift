@@ -73,4 +73,52 @@ import Foundation
           "取消标记删除资产与缩略图")
     try reopened.removeMarks(ids: [marked[0].id])
     check(try reopened.marks().isEmpty, "按编号彻底取消标记")
+    let old = try reopened.ingest(kind: "text", title: "Before backfill", text: "late hash",
+                                  assets: [(plain, Data("late hash".utf8))], fingerprint: "old-fingerprint",
+                                  sourceBundle: nil, contentHash: nil, smart: false)
+    try reopened.addMark(for: old.id, limit: 10)
+    _ = try reopened.backfillBatch { $0.contentHash }
+    guard let backfilled = try reopened.activeClips(limit: 10).first(where: { $0.id == old.id }) else {
+        return check(false, "旧标记关联回填后的指纹")
+    }
+    let afterBackfill = try reopened.markedKeys()
+    check(backfilled.contentHash != nil && afterBackfill.contains(backfilled.fingerprint),
+          "先按指纹标记后回填哈希，历史仍显示标记")
+    try reopened.removeMarks(for: [backfilled])
+    check(try reopened.marks().isEmpty, "回填后的历史行可取消旧指纹标记")
+    try reopened.addMark(for: old.id, limit: 10, hash: { $0.contentHash })
+    check(try reopened.marks().first?.contentHash == backfilled.contentHash, "快照保存内容哈希")
+
+    let unfilled = try reopened.ingest(kind: "text", title: "Compute on mark", text: "unfilled",
+                                       assets: [(plain, Data("unfilled".utf8))], fingerprint: "unfilled",
+                                       sourceBundle: nil, contentHash: nil, smart: false)
+    try reopened.addMark(for: unfilled.id, limit: 10, hash: { $0.contentHash })
+    let beforeUndo = try reopened.marks()
+    check(beforeUndo.first?.contentHash != nil, "标记主动补算空哈希")
+    let removed = try reopened.removeMarks(ids: [beforeUndo[1].id])
+    try reopened.restoreMarks(removed)
+    check(try reopened.marks() == beforeUndo, "撤销恢复原标记编号、资产和时间顺序")
+
+    let oversized = try reopened.ingest(kind: "image", title: "Too large", text: nil,
+                                        assets: [("public.png", Data(repeating: 9, count: 80_000))],
+                                        fingerprint: "too-large", sourceBundle: nil, contentHash: nil, smart: false)
+    limits.assetBytes = 50_000
+    reopened.limits = limits
+    do {
+        try reopened.addMark(for: oversized.id, limit: 10)
+        check(false, "标记前拒绝超单资产上限")
+    } catch StorageRejection.asset {
+        check(try reopened.markCount() == 2, "标记前拒绝超单资产上限")
+    }
+    limits.assetBytes = 100_000
+    limits.hardBytes = try reopened.usedBytes() + 40_000
+    reopened.limits = limits
+    do {
+        try reopened.addMark(for: oversized.id, limit: 10)
+        check(false, "预估超过硬上限拒绝标记")
+    } catch StorageRejection.database {
+        check(try reopened.markCount() == 2 && reopened.recordClips().isEmpty,
+              "预估超过硬上限拒绝标记且无副作用")
+    }
+
 }
