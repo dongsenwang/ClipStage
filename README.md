@@ -1,5 +1,7 @@
 # ClipStage
 
+简体中文 | [English](README.en.md)
+
 面向 macOS 14+ 的原生菜单栏剪贴板历史、独立标记收藏与悬浮截图对比工具，基于 Swift、AppKit、ScreenCaptureKit、Vision 与 GRDB 构建。
 
 左击菜单栏图标打开主面板，右击可快速发起截图、关闭全部对比窗、打开设置或退出。支持简体中文与 English 界面切换（跟随系统或手动指定）。
