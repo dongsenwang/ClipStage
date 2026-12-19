@@ -1,0 +1,14 @@
+# Changelog
+
+All notable changes to ClipStage will be documented in this file.
+
+## [0.2.7] - 2026-12-19
+
+First public open-source release of ClipStage for macOS 14+.
+
+### Highlights
+- **Clipboard History & Smart Dedup**: Local SQLite (GRDB) storage supporting text, RTF, HTML, PNG/TIFF images, and file URLs; exact SHA-256 fingerprint + optional normalized content-hash dedup; active/records tiering with retention & storage capacity guard; color swatches and link titles.
+- **Independent Marks Lane**: Decoupled snapshot storage for bookmarked items immune to history eviction, clearing, and expiration; always-visible clickable hollow/filled inline bookmark icons per row; real-time content-hash mapping across history rows; configurable add-only limit (10–200, default 50); confirmation for multi-unmark and `⌘Z` undo; single-item copy naturally enters history while batch copy avoids loop-back.
+- **Floating Stage & A/B Compare**: Pin any history item, mark, or screenshot into floating always-on-top windows with side-by-side or opacity-overlay comparison, zoom controls, cross-Space and full-screen auxiliary display.
+- **Screenshot, Annotation & Long Capture**: Smart region/window capture, built-in annotation editor (shapes, arrows, pen, mosaic, text, step numbers, spotlight), manual & smart auto-scroll long screenshot stitching, Vision OCR & QR recognition, and offline translation on macOS 26+.
+- **Native macOS UX & Privacy**: Pure Swift + AppKit menu bar app, bilingual Simplified Chinese & English UI, multi-select & drag-out export, zero telemetry, 100% local `0700` storage, default password-manager & pasteboard privacy-marker exclusions.
