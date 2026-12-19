@@ -116,6 +116,7 @@ func checkDatabase() throws {
     try store.reset()
     check(try FileManager.default.contentsOfDirectory(atPath: store.thumbs.path).isEmpty, "全清同步移除缩略图")
 }
+do { try checkMarks() } catch { check(false, "标记测试异常：\(error)") }
 do { try checkStorageGuard() } catch { check(false, "存储守卫测试异常：\(error)") }
 do { try checkContentDedup() } catch { check(false, "内容去重测试异常：\(error)") }
 do { try checkDatabase() } catch { check(false, "数据库自检异常：\(error)") }

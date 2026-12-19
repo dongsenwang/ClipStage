@@ -85,14 +85,14 @@ import ClipStageKit
     let index = panel.list.table.selectedRow + delta
     guard panel.list.rows.indices.contains(index) else { return }
     panel.list.select(index)
-    syncClipboard()
+    if !panel.showingMarks { syncClipboard() }
   }
 
   func syncClipboard() {
     guard let row = panel.current else { return }
     do {
       let assets = try panel.store.assets(for: row.id)
-      guard PasteboardWriter.write(assets, to: panel.poller.board) else {
+      guard PasteboardWriter.write(assets, to: panel.poller.board, markSource: !panel.showingMarks) else {
         throw CocoaError(.fileWriteUnknown)
       }
       panel.toast.show(L("当前条目已复制"), near: panel)

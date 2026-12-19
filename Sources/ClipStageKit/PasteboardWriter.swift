@@ -10,7 +10,7 @@ import AppKit
         if parts.count == 2, let n = Int(parts[0]) { return (n, .init(String(parts[1]))) }
         return (0, .init(key))
     }
-    @discardableResult package static func write(_ assets: [(String, Data)], to board: NSPasteboard = .general)
+    @discardableResult package static func write(_ assets: [(String, Data)], to board: NSPasteboard = .general, markSource: Bool = true)
         -> Bool
     {
         let files = fileURLs(assets)
@@ -20,7 +20,7 @@ import AppKit
             board.clearContents()
             // Add the marker to the current write without creating a non-file item.
             return board.writeObjects(urls)
-                && board.setString("", forType: PasteboardPoller.marker)
+                && (!markSource || board.setString("", forType: PasteboardPoller.marker))
         }
         let pngItems = Set(assets.compactMap { key, _ in
             let (index, type) = split(key)
@@ -36,7 +36,7 @@ import AppKit
             groups[index] = item
         }
         let objects = groups.keys.sorted().compactMap { groups[$0] }
-        guard let first = objects.first, first.setString("", forType: PasteboardPoller.marker) else { return false }
+        guard let first = objects.first, !markSource || first.setString("", forType: PasteboardPoller.marker) else { return false }
         board.clearContents()
         return board.writeObjects(objects)
     }

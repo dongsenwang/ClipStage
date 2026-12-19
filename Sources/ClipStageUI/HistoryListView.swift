@@ -56,6 +56,10 @@ import ClipStageKit
         .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
       cell.badge.contentTintColor = Ink.accent
       cell.addSubview(cell.badge)
+      cell.bookmark.image = NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: L("已标记"))?
+        .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+      cell.bookmark.contentTintColor = Ink.accent
+      cell.addSubview(cell.bookmark)
       cell.addTrackingArea(
         NSTrackingArea(
           rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
@@ -66,6 +70,7 @@ import ClipStageKit
     cell.imageView?.image = NSImage(
       systemSymbolName: row.symbol, accessibilityDescription: row.kind)
     cell.badge.isHidden = !row.pinned
+    cell.bookmark.isHidden = !row.isMarked
     cell.needsLayout = true
     if let path = row.thumbPath, let cache = self?.thumbnails {
       if let image = cache.object(forKey: path as NSString) {
@@ -175,6 +180,7 @@ import ClipStageKit
 private final class HistoryCell: NSTableCellView {
   var loading: Task<Void, Never>?
   let badge = NSImageView()
+  let bookmark = NSImageView()
   let swatch = ColorSwatch(frame: NSRect(x: 10, y: 13, width: 28, height: 28))
   private var hovered = false { didSet { needsDisplay = true } }
   override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -195,8 +201,10 @@ private final class HistoryCell: NSTableCellView {
   override func layout() {
     super.layout()
     badge.frame = .init(x: bounds.width - 28, y: 29, width: 14, height: 14)
+    bookmark.frame = .init(x: bounds.width - (badge.isHidden ? 28 : 46), y: 29, width: 14, height: 14)
+    let badgeWidth: CGFloat = (badge.isHidden ? 0 : 18) + (bookmark.isHidden ? 0 : 18)
     heading.frame = .init(
-      x: 50, y: 27, width: max(0, bounds.width - (badge.isHidden ? 64 : 82)), height: 19)
+      x: 50, y: 27, width: max(0, bounds.width - 64 - badgeWidth), height: 19)
     note.frame = .init(x: 50, y: 8, width: max(0, bounds.width - 64), height: 17)
   }
 }

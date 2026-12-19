@@ -17,6 +17,9 @@ package struct ClipRow: Equatable {
     package var fingerprint: String
     package var sourceBundle: String?
     package var thumbPath: String?
+    package var isMarked = false
+    package var contentHash: String? = nil
+    package var markKey: String { contentHash.flatMap { $0.isEmpty ? nil : $0 } ?? fingerprint }
 }
 
 
@@ -84,6 +87,20 @@ package final class Store {
                 CREATE INDEX IF NOT EXISTS clip_content ON clip(contentHash) WHERE contentHash IS NOT NULL;
                 """)
         }
+        m.registerMigration("v5-marks") { db in
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS mark(
+                  id TEXT PRIMARY KEY NOT NULL, dedupKey TEXT UNIQUE NOT NULL, markedAt DOUBLE NOT NULL,
+                  kind TEXT NOT NULL, title TEXT NOT NULL, preview TEXT, text TEXT, createdAt DOUBLE NOT NULL,
+                  lastCopiedAt DOUBLE NOT NULL, copyCount INTEGER NOT NULL, pinned INTEGER NOT NULL,
+                  deletedAt DOUBLE, fingerprint TEXT NOT NULL, sourceBundle TEXT, thumbPath TEXT, contentHash TEXT
+                );
+                CREATE TABLE IF NOT EXISTS mark_asset(
+                  markId TEXT NOT NULL REFERENCES mark(id) ON DELETE CASCADE,
+                  type TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(markId, type)
+                );
+                """)
+        }
         return m
     }()
 
@@ -112,10 +129,14 @@ package final class Store {
     package func previewPNG(id: String, fingerprint: String) async throws -> Data? {
         try await db.read { db in
             try Data.fetchOne(db, sql: """
-                SELECT asset.data FROM asset JOIN clip ON clip.id = asset.clipId
-                WHERE clip.id = ? AND clip.fingerprint = ?
-                  AND (asset.type = 'public.png' OR asset.type GLOB '*:public.png')
-                ORDER BY length(asset.type), asset.type LIMIT 1
+                SELECT data FROM (
+                  SELECT asset.type, asset.data FROM asset JOIN clip ON clip.id = asset.clipId
+                    WHERE clip.id = ?1 AND clip.fingerprint = ?2
+                  UNION ALL
+                  SELECT mark_asset.type, mark_asset.data FROM mark_asset JOIN mark ON mark.id = mark_asset.markId
+                    WHERE mark.id = ?1 AND mark.fingerprint = ?2
+                ) WHERE type = 'public.png' OR type GLOB '*:public.png'
+                ORDER BY length(type), type LIMIT 1
                 """, arguments: [id, fingerprint])
         }
     }
@@ -128,7 +149,7 @@ package final class Store {
 
     package func assets(for clipId: String) throws -> [(String, Data)] {
         try db.read { db in
-            try Row.fetchAll(db, sql: "SELECT type, data FROM asset WHERE clipId = ?", arguments: [clipId])
+            try Row.fetchAll(db, sql: "SELECT type, data FROM asset WHERE clipId = ?1 UNION ALL SELECT type, data FROM mark_asset WHERE markId = ?1", arguments: [clipId])
                 .map { ($0["type"], $0["data"]) }
         }
     }
@@ -147,7 +168,7 @@ package final class Store {
         return ClipRow(id: id, kind: kind, preview: value("preview"), title: title, text: value("text"),
                        createdAt: createdAt, lastCopiedAt: lastCopiedAt, copyCount: copyCount,
                        pinned: pinned != 0, deletedAt: value("deletedAt"), fingerprint: fingerprint,
-                       sourceBundle: value("sourceBundle"), thumbPath: value("thumbPath"))
+                       sourceBundle: value("sourceBundle"), thumbPath: value("thumbPath"), contentHash: value("contentHash"))
     }
 
     // MARK: - Mutations
@@ -342,7 +363,7 @@ extension Store {
 }
 extension Store {
     package func reset() throws {
-        try db.write { try $0.execute(sql:"DELETE FROM asset; DELETE FROM clip; DELETE FROM kv;") }
+        try db.write { try $0.execute(sql:"DELETE FROM mark_asset; DELETE FROM mark; DELETE FROM asset; DELETE FROM clip; DELETE FROM kv;") }
         try reclaimStorage()
     }
 }
@@ -362,10 +383,16 @@ extension Store {
     package func removeOrphans() throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath:thumbs.path) else { return }
-        let keep = try db.read { try Set(String.fetchAll($0,sql:"SELECT id FROM clip WHERE thumbPath IS NOT NULL")) }
-        for url in try fm.contentsOfDirectory(at:thumbs,includingPropertiesForKeys:nil) where url.pathExtension == "png" {
-            let id = url.deletingPathExtension().lastPathComponent
-            if UUID(uuidString:id) != nil && !keep.contains(id) { try fm.removeItem(at:url) }
+        try db.write { db in
+            let keep = try Set(String.fetchAll(db, sql: """
+                SELECT id FROM clip WHERE thumbPath IS NOT NULL
+                UNION SELECT id FROM mark WHERE thumbPath IS NOT NULL
+                """))
+            for url in try fm.contentsOfDirectory(at: thumbs, includingPropertiesForKeys: nil)
+                where url.pathExtension == "png" {
+                let id = url.deletingPathExtension().lastPathComponent
+                if UUID(uuidString: id) != nil && !keep.contains(id) { try fm.removeItem(at: url) }
+            }
         }
     }
 }

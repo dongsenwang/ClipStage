@@ -495,6 +495,35 @@ extension MainPanel {
     print("PASS Shift click anchor, marquee hit testing, cancel and export isolation")
   }
 
+  private func verifyMarksLane(_ render: (NSWindow, String) throws -> Void) throws {
+    let bytes = Data("marked lane fixture".utf8)
+    let type = NSPasteboard.PasteboardType.string.rawValue
+    let ids = try ["marks-ui-1", "marks-ui-2"].map { fingerprint in
+      try store.ingest(kind: "text", title: "Marked fixture", text: "marked lane fixture",
+                       assets: [(type, bytes)], fingerprint: fingerprint, sourceBundle: nil,
+                       contentHash: "marks-ui-key", smart: false).id
+    }
+    try store.setPinned(ids[0], true)
+    reload()
+    toggleMark()
+    guard list.rows.count == 2, list.rows.allSatisfy(\.isMarked),
+          list.rows.contains(where: { $0.isMarked && $0.pinned }) else { throw CocoaError(.fileReadUnknown) }
+    let before = poller.board.changeCount
+    lanes.selectedSegment = 1
+    switchLane()
+    guard list.rows.count == 1, list.rows.first?.isMarked == true,
+          poller.board.changeCount == before else { throw CocoaError(.fileReadUnknown) }
+    try render(self, "marks")
+    demote()
+    guard list.rows.isEmpty, try store.recordClips().isEmpty else { throw CocoaError(.fileReadUnknown) }
+    lanes.selectedSegment = 0
+    switchLane()
+    guard list.rows.count == 2, list.rows.allSatisfy({ !$0.isMarked }) else { throw CocoaError(.fileReadUnknown) }
+    try store.reset()
+    reload()
+    print("PASS Marks lane, duplicate badges, browse isolation and permanent unmark")
+  }
+
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
     guard poller.board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
     let payload = "clipstage-qr-check"
@@ -517,6 +546,7 @@ extension MainPanel {
     print("PASS Vision QR and OCR private board")
     try store.reset()
     toggle()
+    try verifyMarksLane(render)
     try render(self, "empty")
     poller.pausedByUser = true
     workspace.update()

@@ -184,6 +184,7 @@ final class PreviewText: NSTextView {
   lazy var windowShot = tool("macwindow", "窗口截图") { [weak self] in self?.panel.capture(true) }
   lazy var prefs = tool("gearshape", "设置") { [weak self] in self?.panel.preferences() }
   lazy var pin = tool("pin", "置顶或取消") { [weak self] in self?.panel.pin() }
+  lazy var bookmark = tool("bookmark", "标记或取消标记") { [weak self] in self?.panel.toggleMark() }
   lazy var trash = tool("trash", "删除") { [weak self] in self?.panel.demote() }
   lazy var copy = tool("doc.on.doc", "复制") { [weak self] in self?.panel.copyOnly() }
   lazy var invert = Button("反选") { [weak self] in self?.panel.invertSelection() }
@@ -298,7 +299,7 @@ final class PreviewText: NSTextView {
     bottom.spacing = 6
     for item in [compare, float, paste] { item.controlSize = .regular }
     for v: NSView in [
-      owner.filters, owner.list, type, info, viewer, pin, copy, trash, scroll, photo, files, mark,
+      owner.lanes, owner.filters, owner.list, type, info, viewer, pin, bookmark, copy, trash, scroll, photo, files, mark,
       hint, subhint, resetFilters, count, top, bottom,
     ] { addSubview(v) }
     top.translatesAutoresizingMaskIntoConstraints = false
@@ -341,11 +342,12 @@ final class PreviewText: NSTextView {
       v.frame = NSRect(x: x, y: y, width: max(0, width), height: max(0, height))
     }
     put(panel.filters, 10, 62, d - 20, 26)
-    put(panel.list, 4, 96, d - 8, h - 148)
-    put(type, x, 60, area - 132, 20)
-    put(info, x, 82, area - 132, 17)
-    for (i, item) in [viewer, pin, copy, trash].enumerated() {
-      put(item, w - 144 + CGFloat(i) * 32, 66, 28, 28)
+    put(panel.lanes, 10, h - 82, d - 20, 25)
+    put(panel.list, 4, 96, d - 8, h - 184)
+    put(type, x, 60, area - 164, 20)
+    put(info, x, 82, area - 164, 17)
+    for (i, item) in [viewer, pin, bookmark, copy, trash].enumerated() {
+      put(item, w - 176 + CGFloat(i) * 32, 66, 28, 28)
     }
     put(scroll, x, 124, area, h - 216)
     text.frame.size.width = scroll.contentSize.width
@@ -427,7 +429,11 @@ final class PreviewText: NSTextView {
     paste.setAccessibilityLabel(paste.title)
     let empty = row == nil
     for item in [pin, trash, copy, compare, float, paste] { item.isEnabled = !empty }
-    for item in [type, info, viewer, pin, trash, copy, count] { item.isHidden = empty }
+    for item in [type, info, viewer, pin, bookmark, trash, copy, count] { item.isHidden = empty }
+    pin.isHidden = empty || panel.showingMarks
+    bookmark.image = NSImage(systemSymbolName: row?.isMarked == true ? "bookmark.fill" : "bookmark",
+                             accessibilityDescription: L("标记或取消标记"))
+    bookmark.toolTip = L("标记或取消标记") + "  ⇧⌘M"
     for item in [hint, subhint, mark] { item.isHidden = !empty }
     cancel.isHidden = first == nil
     swap.isHidden = first == nil || first?.id == row?.id
@@ -447,11 +453,15 @@ final class PreviewText: NSTextView {
     resetFilters.isHidden = !filtered || !panel.list.rows.isEmpty
     hint.stringValue = L(panel.rows.isEmpty && !filtered ? "剪贴板历史为空" : "没有匹配的内容")
     subhint.stringValue = L(panel.rows.isEmpty && !filtered ? "复制文本、图片或文件，或点击上方截图" : "更换关键词或筛选类型")
-    if panel.poller.pausedByUser {
+    if panel.showingMarks && panel.rows.isEmpty && !filtered {
+      hint.stringValue = L("暂无标记")
+      subhint.stringValue = L("可在历史中标记要保留的条目")
+    }
+    if !panel.showingMarks && panel.poller.pausedByUser {
       hint.stringValue = L("暂停采集")
       subhint.stringValue = L("在设置的采集页恢复")
     }
-    if #available(macOS 15.4, *), panel.poller.board.accessBehavior == .alwaysDeny {
+    if #available(macOS 15.4, *), !panel.showingMarks, panel.poller.board.accessBehavior == .alwaysDeny {
       hint.stringValue = L("已拒绝")
       subhint.stringValue = L("请在系统设置中允许剪贴板访问")
     }

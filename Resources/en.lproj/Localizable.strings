@@ -247,3 +247,13 @@
 "复制 %d 项 ↩" = "Copy %d Items ↩";
 "请选择同一类型的条目" = "Select items of the same type";
 "暂存图片一次只能操作一张" = "Select one clipboard image at a time";
+
+"历史" = "History";
+"标记" = "Marks";
+"历史与标记" = "History and marks";
+"标记或取消标记" = "Toggle mark";
+"已达标记上限，请先取消旧标记" = "Mark limit reached. Unmark an item first.";
+"暂无标记" = "No marked items";
+"可在历史中标记要保留的条目" = "Mark items in History to keep them.";
+"已标记" = "Marked";
+"标记上限" = "Mark limit";

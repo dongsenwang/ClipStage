@@ -398,6 +398,7 @@ import ClipStageStore
         preference("leaf", "textOnly", "轻量常驻 · 后台仅采集纯文本"),
         preference("keyboard", "historyKeysOnly", "仅注册历史快捷键"),
         slider("limit", "历史条数", 5...100),
+        slider("markLimit", "标记上限", 10...200),
         slider("days", "记录保留天数", 1...30), caption("截图、拼接、对比和文字识别按需启动", 12),
       ]
     case 1:

@@ -16,7 +16,7 @@ import GRDB
     let text = payload("text", [plain])
     let rich = payload("rtf", [rtf])
     let web = payload("html", [html])
-    for version in ["v1", "v2-preview", "v4-content-hash"] {
+    for version in ["v1", "v2-preview", "v4-content-hash", "v5-marks"] {
         let url = dir.appendingPathComponent("untracked-" + version)
         let db = try DatabaseQueue(path: url.path)
         try Store.migrator.migrate(db, upTo: version)
@@ -54,8 +54,13 @@ import GRDB
         let first = try store.backfillBatch(limit: 1) { $0.contentHash }
         let reopened = try Store(databaseURL: url)
         let second = try reopened.backfillBatch(limit: 1) { $0.contentHash }
+        let expected = before.map { row in
+            var row = row
+            row.contentHash = row.kind == "text" ? text.contentHash : rich.contentHash
+            return row
+        }
         check(try first && second && !reopened.backfillBatch(limit: 1) { $0.contentHash }
-              && reopened.activeClips(limit: 10) == before, version + " 回填断点续跑不合并旧行")
+              && reopened.activeClips(limit: 10) == expected, version + " 回填断点续跑写入哈希但不合并旧行")
         let exact = try text.save(store, source: nil)
         check(exact.id == "a" && exact.copyCount == 2, version + " 精确命中优先")
         let fallback = try web.save(reopened, source: nil)

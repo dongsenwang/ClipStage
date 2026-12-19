@@ -235,7 +235,7 @@ import ScreenCaptureKit
         super.init()
         Language.load(defaults)
         defaults.register(defaults: [
-            "storageGuard": true, "smartDedup": true, "limit": 20, "days": 3, "autoStage": true, "autoCopy": true, "menu": true, "opacity": 1.0,
+            "storageGuard": true, "smartDedup": true, "limit": 20, "markLimit": 50, "days": 3, "autoStage": true, "autoCopy": true, "menu": true, "opacity": 1.0,
             "type0": true, "type1": true, "type2": true, "type3": true, "type4": true,
             "ignored": [
                 "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",

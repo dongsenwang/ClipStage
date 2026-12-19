@@ -11,6 +11,9 @@ import ClipStageStore
   let defaults: UserDefaults
   let search = NSSearchField()
   let list = HistoryListView()
+  let lanes = NSSegmentedControl(labels: ["历史", "标记"].map(L), trackingMode: .selectOne,
+                                  target: nil, action: nil)
+  var showingMarks: Bool { lanes.selectedSegment == 1 }
   let filters = NSSegmentedControl(
     labels: ["全部", "文本", "图片", "文件", "链接"].map(L), trackingMode: .selectOne, target: nil,
     action: nil)
@@ -140,6 +143,11 @@ import ClipStageStore
     contentView = base
     search.delegate = self
     search.placeholderString = L("搜索历史") + "  ⌘F"
+    lanes.selectedSegment = 0
+    lanes.target = self
+    lanes.action = #selector(switchLane)
+    lanes.setAccessibilityIdentifier("history.lanes")
+    lanes.setAccessibilityLabel(L("历史与标记"))
     filters.selectedSegment = 0
     filters.target = self
     filters.action = #selector(filter)
@@ -153,7 +161,7 @@ import ClipStageStore
     let menu = NSMenu()
     for (title, action) in [
       ("粘贴 ↩", #selector(paste)), ("在新视窗中打开", #selector(openViewer)), ("钉为对比层", #selector(openStage)),
-      ("置顶或取消", #selector(pin)), ("全选", #selector(selectAllHistory)), ("反选", #selector(invertSelection)), ("删除选定（%d 项）", #selector(demote)),
+      ("置顶或取消", #selector(pin)), ("标记或取消标记", #selector(toggleMark)), ("全选", #selector(selectAllHistory)), ("反选", #selector(invertSelection)), ("删除选定（%d 项）", #selector(demote)),
     ] {
       if action == #selector(selectAllHistory) || action == #selector(demote) { menu.addItem(.separator()) }
       menu.addItem(withTitle: L(title), action: action, keyEquivalent: "").target = self
@@ -189,7 +197,7 @@ import ClipStageStore
   private func writeSelection(_ rows: [ClipRow]) throws {
     let kind = try PasteboardWriter.selectionKind(rows.map(\.kind))
     let assets = try selectionAssets(rows, kind: kind)
-    try writeToClipboard(assets)
+    try writeToClipboard(assets, markSource: !showingMarks || rows.count != 1)
   }
 
   private func selectionAssets(_ rows: [ClipRow], kind: PasteboardWriter.SelectionKind,
@@ -197,8 +205,8 @@ import ClipStageStore
     try PasteboardWriter.batch(rows.map { try store.assets(for: $0.id) }, kind: kind, plain: plain)
   }
 
-  private func writeToClipboard(_ assets: PasteboardWriter.Assets) throws {
-    guard PasteboardWriter.write(assets, to: poller.board) else { throw CocoaError(.fileWriteUnknown) }
+  private func writeToClipboard(_ assets: PasteboardWriter.Assets, markSource: Bool = true) throws {
+    guard PasteboardWriter.write(assets, to: poller.board, markSource: markSource) else { throw CocoaError(.fileWriteUnknown) }
   }
 
   private func reportSelectionError(_ error: Error) {
@@ -212,7 +220,7 @@ import ClipStageStore
   }
 
   private func syncExplicitSelection() {
-    guard mini == nil, isVisible, attachedSheet == nil,
+    guard !showingMarks, mini == nil, isVisible, attachedSheet == nil,
           NSApp.modalWindow == nil, !busy, !list.table.exporting else { return }
     let selected = selectedHistory
     guard !selected.isEmpty else { return }
@@ -239,7 +247,7 @@ import ClipStageStore
         else { throw CocoaError(.fileReadUnknown) }
         writers = [value as NSString]
       }
-      try writeToClipboard(assets)
+      if !showingMarks { try writeToClipboard(assets) }
       return writers
     } catch {
       reportSelectionError(error)
@@ -348,7 +356,13 @@ import ClipStageStore
   }
   package func reload(ifChanged: Bool = false) {
     do {
-      let (fresh, recordCount) = try store.snapshot(limit: limit)
+      let (active, recordCount) = try store.snapshot(limit: limit)
+      let keys = try store.markedKeys()
+      let fresh = try (showingMarks ? store.marks() : active).map { row in
+        var row = row
+        row.isMarked = keys.contains(row.markKey)
+        return row
+      }
       records.title = String(format: L("记录 %d 条"), recordCount)
       records.toolTip = String(format: L("记录 %d 条 · 最多 %d 天，超限提前清理"), recordCount, days)
       if ifChanged && rows == fresh { return }
@@ -391,7 +405,7 @@ import ClipStageStore
     }
     let selected = mini == nil ? nil : current?.id
     let preferred = selected.flatMap { id in result.first(where: { $0.id == id }) }
-      ?? result.max { $0.lastCopiedAt < $1.lastCopiedAt }
+      ?? (showingMarks ? result.first : result.max { $0.lastCopiedAt < $1.lastCopiedAt })
     list.show(result, select: preferred?.id, query: query)
     workspace.update()
   }
@@ -476,6 +490,10 @@ import ClipStageStore
         }
       }
       if modifiers == [.command, .shift] {
+        if event.keyCode == 46, firstResponder === list.table, attachedSheet == nil {
+          if !event.isARepeat { toggleMark() }
+          return
+        }
         if event.keyCode == 35 {
           toggleAbove()
           return
@@ -577,8 +595,35 @@ import ClipStageStore
     close()
     settings()
   }
-  @objc func pin() {
+  @objc func switchLane() {
+    search.stringValue = ""
+    filters.selectedSegment = 0
+    closeQuickLook(focus: false)
+    hoverDetail.dismiss()
+    list.table.cancelPendingSingleClick()
+    workspace.first = nil
+    reload()
+  }
+
+  @objc func toggleMark() {
     guard let row = current else { return }
+    do {
+      if row.isMarked {
+        try store.removeMark(key: row.markKey)
+      } else {
+        let configured = defaults.object(forKey: "markLimit") as? Int ?? 50
+        if try store.addMark(for: row.id, limit: min(200, max(10, configured))) == .full {
+          toast.show(L("已达标记上限，请先取消旧标记"), near: self)
+          return
+        }
+      }
+      reload()
+      if let index = list.rows.firstIndex(where: { $0.id == row.id }) { list.select(index) }
+    } catch { report(error) }
+  }
+
+  @objc func pin() {
+    guard !showingMarks, let row = current else { return }
     do {
       try store.setPinned(row.id, !row.pinned)
       maintain()
@@ -604,6 +649,11 @@ import ClipStageStore
     guard !selected.isEmpty else { return }
     let ids = selected.map(\.id)
     do {
+      if showingMarks {
+        try store.removeMarks(ids: ids)
+        reload()
+        return
+      }
       try store.demoteToRecord(ids)
       removedBatches.append((ids, Set(selected.filter(\.pinned).map(\.id))))
       if removedBatches.count > 20 { removedBatches.removeFirst() }
@@ -658,7 +708,7 @@ import ClipStageStore
     do {
       let kind = try PasteboardWriter.selectionKind(rows.map(\.kind))
       if plain, kind != .text { NSSound.beep(); return }
-      try writeToClipboard(selectionAssets(rows, kind: kind, plain: plain))
+      try writeToClipboard(selectionAssets(rows, kind: kind, plain: plain), markSource: !showingMarks || rows.count != 1)
       let board = poller.board
       let target = targetApp
       #if !STORE_BUILD
