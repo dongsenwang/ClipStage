@@ -56,37 +56,57 @@ extension Store {
     @discardableResult
     package func addMark(for clipID: String, limit: Int,
                          hash: (ClipPayload) -> String? = { _ in nil }) throws -> MarkResult {
-        let markID = UUID().uuidString
-        do {
-            return try db.write { db in
-                guard let record = try Row.fetchOne(db, sql: "SELECT * FROM clip WHERE id = ?", arguments: [clipID]),
-                      var clip = Self.decode(record) else { throw CocoaError(.fileReadNoSuchFile) }
-                if try Self.hasMark(db, clip) { return .alreadyMarked }
+        try writeMark { db, markID in
+            guard let record = try Row.fetchOne(db, sql: "SELECT * FROM clip WHERE id = ?", arguments: [clipID]),
+                  var clip = Self.decode(record) else { throw CocoaError(.fileReadNoSuchFile) }
+            if try Self.hasMark(db, clip) { return .alreadyMarked }
 
-                let assets: [(String, Data)] = try Row.fetchAll(
-                    db, sql: "SELECT type,data FROM asset WHERE clipId = ?", arguments: [clipID]
-                ).map { ($0["type"], $0["data"]) }
-                try validateSize(assets)
-                if clip.contentHash?.isEmpty != false {
-                    clip.contentHash = hash(ClipPayload(kind: clip.kind, text: clip.text, assets: assets))
-                    if let digest = clip.contentHash {
-                        try db.execute(sql: "UPDATE clip SET contentHash=? WHERE id=?", arguments: [digest, clip.id])
-                        try Self.backfillMarkHash(db, fingerprint: clip.fingerprint, digest: digest)
-                    }
-                    if try Self.hasMark(db, clip) { return .alreadyMarked }
+            let assets: [(String, Data)] = try Row.fetchAll(
+                db, sql: "SELECT type,data FROM asset WHERE clipId = ?", arguments: [clipID]
+            ).map { ($0["type"], $0["data"]) }
+            try validateSize(assets)
+            if clip.contentHash?.isEmpty != false {
+                clip.contentHash = hash(ClipPayload(kind: clip.kind, text: clip.text, assets: assets))
+                if let digest = clip.contentHash {
+                    try db.execute(sql: "UPDATE clip SET contentHash=? WHERE id=?", arguments: [digest, clip.id])
+                    try Self.backfillMarkHash(db, fingerprint: clip.fingerprint, digest: digest)
                 }
-                guard try Self.markCount(db) < limit else { return .full }
-                try checkMarkCapacity(db, addedBytes: assets.reduce(0) { $0 + $1.1.count })
-                let snapshot = RemovedMark(row: clip, key: clip.markKey, markedAt: Date().timeIntervalSince1970,
-                                           assets: assets, thumbnail: try thumbnailData(clip))
-                try insertMark(db, id: markID, snapshot: snapshot)
-                try checkMarkCapacity(db, addedBytes: 0)
-                return .added
+                if try Self.hasMark(db, clip) { return .alreadyMarked }
             }
+            return try persistMark(db, id: markID, row: clip, assets: assets, limit: limit)
+        }
+    }
+
+    /// A floating window owns these bytes even after its history row disappears.
+    @discardableResult
+    package func addMark(snapshot row: ClipRow, assets: [(String, Data)], limit: Int) throws -> MarkResult {
+        try writeMark { db, markID in
+            if try Self.hasMark(db, row) { return .alreadyMarked }
+            guard !assets.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            try validateSize(assets)
+            return try persistMark(db, id: markID, row: row, assets: assets, limit: limit)
+        }
+    }
+
+    private func writeMark(_ operation: (Database, String) throws -> MarkResult) throws -> MarkResult {
+        let id = UUID().uuidString
+        do {
+            return try db.write { try operation($0, id) }
         } catch {
-            discardThumbnails([markID])
+            discardThumbnails([id])
             throw error
         }
+    }
+
+    private func persistMark(_ db: Database, id: String, row: ClipRow,
+                             assets: [(String, Data)], limit: Int) throws -> MarkResult {
+        guard try Self.markCount(db) < limit else { return .full }
+        try checkMarkCapacity(db, addedBytes: assets.reduce(0) { $0 + $1.1.count })
+        let snapshot = RemovedMark(row: row, key: row.markKey, markedAt: Date().timeIntervalSince1970,
+                                   assets: assets, thumbnail: try thumbnailData(row))
+        try insertMark(db, id: id, snapshot: snapshot)
+        try checkMarkCapacity(db, addedBytes: 0)
+        return .added
     }
 
     private static func hasMark(_ db: Database, _ row: ClipRow) throws -> Bool {

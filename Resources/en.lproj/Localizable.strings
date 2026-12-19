@@ -271,3 +271,18 @@
 
 "标记此条" = "Mark item";
 "取消此条标记" = "Unmark item";
+"智能动作" = "Smart Actions";
+"复制结果" = "Copy Result";
+"存为新条目" = "Save as New Item";
+"格式化 JSON" = "Format JSON";
+"去除首尾空白" = "Trim Whitespace";
+"转为大写" = "Uppercase";
+"转为小写" = "Lowercase";
+"另存为 PNG…" = "Save as PNG…";
+"请输入有效的 JSON 对象或数组" = "Enter a valid JSON object or array";
+"智能动作结果" = "Smart Action Result";
+"已存为新条目" = "Saved as a new history item";
+"保存进标记列" = "Save to Marks";
+"已保存进标记列" = "Saved to Marks";
+"已取消标记" = "Unmarked";
+"取消标记" = "Unmark";

@@ -19,6 +19,8 @@ private final class Handle: NSView {
   weak var replacing: StageWindow?
   package var selectPartner: (ClipRow) -> Void = { _ in }
   package var board: NSPasteboard = .general
+  package var marksChanged: () -> Void = {}
+  var pngSave: PNGFileSave.Handler = PNGFileSave.chooseDestination
   let toast = ToastHUD()
   var windows = [StageWindow]()
   let store: Store
@@ -46,7 +48,11 @@ private final class Handle: NSView {
     do {
       let assets = try store.assets(for: row.id)
       guard !assets.isEmpty else { return nil }
-      let stage = StageWindow(row, assets, self, viewer: viewer)
+      var snapshot = row
+      if row.kind == "image", row.contentHash?.isEmpty != false {
+        snapshot.contentHash = ClipPayload(kind: row.kind, text: row.text, assets: assets).contentHash
+      }
+      let stage = StageWindow(snapshot, assets, self, viewer: viewer)
       windows.append(stage)
       if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         && !CommandLine.arguments.contains("--self-test")
@@ -138,6 +144,71 @@ private final class Handle: NSView {
     }
     print("PASS pair tile, swap, overlay, opacity, lock and appearance/language stress")
   }
+  package func refreshBookmarkButtons() {
+    let images = windows.filter { $0.row.kind == "image" && !$0.viewer }
+    guard !images.isEmpty, let keys = try? store.markedKeys() else { return }
+    for window in images { window.refreshBookmark(keys) }
+  }
+  package func verifyDeferredScreenshotSave(_ row: ClipRow, panel: MainPanel) throws {
+    guard board.name != .general, let window = show(row) else { throw CocoaError(.fileWriteNoPermission) }
+    let png = try PNGFileSave.data(from: window.assets)
+    let originalSaver = pngSave
+    let originalPanelSaver = panel.pngSave
+    defer { pngSave = originalSaver; panel.pngSave = originalPanelSaver; window.close() }
+    var exported: Data?
+    pngSave = { data, _ in exported = data }
+    panel.pngSave = pngSave
+    let initialMarks = try store.markCount()
+    panel.reload()
+    guard let index = panel.list.rows.firstIndex(where: { $0.id == row.id }) else { throw CocoaError(.fileReadUnknown) }
+    panel.list.select(index)
+    panel.saveSelectedPNG()
+    guard exported == png else { throw CocoaError(.fileReadUnknown) }
+    panel.toggleMark()
+    guard try store.markCount() == initialMarks + 1 else { throw CocoaError(.fileReadUnknown) }
+
+    try store.demoteToRecord(row.id)
+    try store.clearRecords()
+    guard try store.assets(for: row.id).isEmpty,
+          let historyMark = try store.marks().first(where: { $0.markKey == row.markKey }),
+          try PNGFileSave.data(from: store.assets(for: historyMark.id)) == png else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    panel.lanes.selectedSegment = 1
+    panel.switchLane()
+    guard let markedIndex = panel.list.rows.firstIndex(where: { $0.id == historyMark.id }) else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    panel.list.select(markedIndex)
+    exported = nil
+    panel.saveSelectedPNG()
+    guard exported == png else { throw CocoaError(.fileReadUnknown) }
+
+    window.toggleImageMark()
+    guard try store.markCount() == initialMarks else { throw CocoaError(.fileReadUnknown) }
+    window.toggleImageMark()
+    guard try store.markCount() == initialMarks + 1,
+          let recreated = try store.marks().first(where: { $0.markKey == row.markKey }),
+          try PNGFileSave.data(from: store.assets(for: recreated.id)) == png else {
+      throw CocoaError(.fileReadUnknown)
+    }
+
+    exported = nil
+    window.saveImagePNG()
+    guard exported == png else { throw CocoaError(.fileReadUnknown) }
+    guard let savedViewer = show(recreated, viewer: true),
+          savedViewer.scroll.documentView is NSImageView else { throw CocoaError(.fileReadUnknown) }
+    savedViewer.copyAll()
+    savedViewer.close()
+    guard board.data(forType: .png) == png else { throw CocoaError(.fileReadUnknown) }
+    window.toggleImageMark()
+    guard try store.markCount() == initialMarks else { throw CocoaError(.fileReadUnknown) }
+    panel.lanes.selectedSegment = 0
+    panel.switchLane()
+    panel.close()
+    print("PASS Deferred PNG export and marking from history, Marks and floating screenshot after history removal")
+  }
+
   package func closeAll() { for stage in windows { stage.close() } }
   func requestPartner(_ front: StageWindow) {
     replacing = front
@@ -212,10 +283,55 @@ private final class Handle: NSView {
     slot.layer?.cornerRadius = 6
     slot.layer?.backgroundColor = (value == "A" ? NSColor.systemBlue : NSColor.systemIndigo).cgColor
   }
+  private var imageMarked = false
+  lazy var imageBookmark = tool("bookmark", "保存进标记列") { [weak self] in self?.toggleImageMark() }
+  lazy var saveImageButton = tool("square.and.arrow.down", "另存为 PNG…") { [weak self] in self?.saveImagePNG() }
+
+  func refreshBookmark(_ keys: Set<String>) {
+    imageMarked = keys.contains(row.markKey) || keys.contains(row.fingerprint)
+    let label = L(imageMarked ? "取消标记" : "保存进标记列")
+    imageBookmark.image = NSImage(systemSymbolName: imageMarked ? "bookmark.fill" : "bookmark",
+                                  accessibilityDescription: label)
+    imageBookmark.toolTip = label
+    imageBookmark.setAccessibilityLabel(label)
+  }
+
+  func toggleImageMark() {
+    guard row.kind == "image", let manager else { return }
+    do {
+      let keys = try manager.store.markedKeys()
+      if keys.contains(row.markKey) || keys.contains(row.fingerprint) {
+        try manager.store.removeMarks(for: [row])
+        manager.toast.show(L("已取消标记"), near: self)
+      } else {
+        let limit = manager.defaults.object(forKey: "markLimit") as? Int ?? 50
+        let result = try manager.store.addMark(snapshot: row, assets: assets, limit: min(200, max(10, limit)))
+        guard result != .full else {
+          manager.toast.show(L("已达标记上限，请先取消旧标记"), near: self)
+          return
+        }
+        manager.toast.show(L("已保存进标记列"), near: self)
+      }
+      manager.refreshBookmarkButtons()
+      manager.marksChanged()
+    } catch is StorageRejection {
+      manager.toast.show(L("存储空间不足或条目过大，请先取消旧标记或调整存储设置"), near: self)
+    } catch { report(error) }
+  }
+
+  func saveImagePNG() {
+    guard row.kind == "image", let manager else { return }
+    do { try manager.pngSave(PNGFileSave.data(from: assets), self) }
+    catch { report(error) }
+  }
+
   lazy var moreButton = tool("ellipsis.circle", "更多操作") { [weak self] in self?.showMore() }
   private func showMore() {
     let menu = NSMenu()
-    let items = ["在新视窗中打开", row.kind == "image" ? "缩放" : "切换等宽字体", "交换 A 和 B", "更换对比项", "锁定", "复制纯文本"]
+    var items = ["在新视窗中打开", row.kind == "image" ? "缩放" : "切换等宽字体", "交换 A 和 B", "更换对比项", "锁定", "复制纯文本"]
+    if row.kind == "image" {
+      items += [imageMarked ? "取消标记" : "保存进标记列", "另存为 PNG…"]
+    }
     for (index, name) in items.enumerated() where !(index == 1 && row.kind == "files") {
       if index == 5 && !assets.contains(where: {
         ["public.utf8-plain-text", "public.rtf"].contains(String($0.0.split(separator: ":").last ?? ""))
@@ -241,6 +357,8 @@ private final class Handle: NSView {
     case 3: manager?.requestPartner(self)
     case 4: lock()
     case 5: copyPlainText()
+    case 6: toggleImageMark()
+    case 7: saveImagePNG()
     default: break
     }
   }
@@ -328,6 +446,8 @@ private final class Handle: NSView {
     summary.textColor = Ink.muted
     summary.setContentCompressionResistancePriority(.init(200), for: .horizontal)
     format.isHidden = row.kind == "files"
+    let imageActions: [NSView] = row.kind == "image" && !viewer ? [imageBookmark, saveImageButton] : []
+    if !imageActions.isEmpty, let keys = try? group.store.markedKeys() { refreshBookmark(keys) }
     let bar = stack(
       viewer
         ? [
@@ -340,8 +460,8 @@ private final class Handle: NSView {
           tool("doc.on.doc", "复制") { [weak self] in self?.copyAll() },
           tool("rectangle.split.2x1", "并排") { [weak self] in self?.pair(false) },
           tool("square.on.square", "叠加") { [weak self] in self?.pair(true) },
-          slider, topButton, moreButton,
-        ])
+          slider, topButton,
+        ] + imageActions + [moreButton])
     bar.spacing = 5
     bar.translatesAutoresizingMaskIntoConstraints = false
     handle.addSubview(bar)

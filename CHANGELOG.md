@@ -2,6 +2,12 @@
 
 All notable changes to ClipStage will be documented in this file.
 
+## [0.2.8] - 2026-12-19
+
+- Add on-demand text actions to History and Marks. Format JSON, trim whitespace, or change case, then copy the result or save it as a separate history item.
+- Add PNG export to image entries in History and Marks and to floating image windows.
+- Let floating image windows bookmark their own snapshots after the original history entry is removed. Screenshots enter Marks only when the user bookmarks them.
+
 ## [0.2.7] - 2026-12-19
 
 First public open-source release of ClipStage for macOS 14+.

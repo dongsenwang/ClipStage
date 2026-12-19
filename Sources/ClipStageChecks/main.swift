@@ -18,6 +18,25 @@ check(["123456", "202612160001", "ffffff", "#ab", "#12345g", "rgb(256,0,0)", "rg
 check(LinkTitle.short("https://example.org/a/Hello%20World/?key=test#x") == "example.org / Hello World", "离线标题仅显示主机和末段")
 check(LinkTitle.short("https://example.org/") == "example.org", "根链接显示主机")
 check(["file:///a", "http://", "order 123", "https://a.test/ x"].allSatisfy { LinkTitle.short($0) == nil }, "排除无效链接")
+do {
+    check(try SmartTextAction.trim.apply(to: " \n Keep  spaces \t") == "Keep  spaces", "智能动作只去除首尾空白")
+    check(try SmartTextAction.uppercase.apply(to: "abc Déjà") == "ABC DÉJÀ", "智能动作 Unicode 大写")
+    check(try SmartTextAction.lowercase.apply(to: "ABC DÉJÀ") == "abc déjà", "智能动作 Unicode 小写")
+    let source = #"{"key":[1,{"quoted":"\n"}],"number":9007199254740993,"empty":[]}"#
+    let pretty = try SmartTextAction.formatJSON.apply(to: source)
+    check(pretty.contains("\n  \"key\": [") && pretty.contains("9007199254740993") &&
+          pretty.contains(#""quoted": "\n""#) && pretty.contains(#""empty": []"#), "JSON 缩进保留数值、转义与空数组")
+    check(try SmartTextAction.formatJSON.apply(to: "[1,2]") == "[\n  1,\n  2\n]", "JSON 根数组格式化")
+    for invalid in ["{", "true", "[1,]", #"{"key":1,}"#] {
+        do {
+            _ = try SmartTextAction.formatJSON.apply(to: invalid)
+            check(false, "非法 JSON 应被拒绝")
+        } catch SmartTextAction.Failure.invalidJSONContainer {
+            check(true, "拒绝非法 JSON 或根标量")
+        }
+    }
+} catch { check(false, "智能动作异常 \(error)") }
+
 let enabled: Set<String> = ["public.utf8-plain-text", "public.png", "public.file-url", "public.rtf"]
 check(ClipClassifier.classify([.init(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"], plainText: "s")], enabled: enabled) == .ignore(reason: "concealed"), "ConcealedType 拒绝")
 check(ClipClassifier.classify([.init(types: ["public.utf8-plain-text"], plainText: "  \n ")], enabled: enabled) == .ignore(reason: "no-enabled-type"), "空白文本拒绝")

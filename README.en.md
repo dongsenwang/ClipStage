@@ -30,6 +30,11 @@ e5063551f038d461602369dd870d0ce08bfb35f836ba803b0ce7079606f56939
 
 ## Core Features
 
+### Smart Actions and Screenshot Saving
+
+- Select a text item in History or Marks and open **Smart Actions** from its context menu. Format a JSON object or array, trim leading and trailing whitespace, or change case. Copy the result or save it as a separate history item.
+- Screenshots enter History and can be opened in a floating comparison window. Use the bookmark button on the row or image window to keep a screenshot. History, Marks, and image comparison windows also offer **Save as PNG…**. An open window can save its image after the original history entry is removed.
+
 ### Clipboard History with Smart Deduplication
 - **Multi-type support**: plain text, RTF, HTML, PNG/TIFF images, and local file URLs. Links show host and last path segment offline; color values (`#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`, `rgba()`) render as swatches.
 - **Cross-app deduplication**: exact SHA-256 fingerprint dedup plus optional normalized-content hash dedup, merging duplicates while preserving pins and copy counts.

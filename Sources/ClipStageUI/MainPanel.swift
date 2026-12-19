@@ -89,11 +89,13 @@ import ClipStageStore
   private static let selectionModifiers: NSEvent.ModifierFlags = [.command, .control, .shift]
 
   private var removedMarks: [Store.RemovedMark] = []
+  var pngSave: PNGFileSave.Handler = PNGFileSave.chooseDestination
+  package var marksChanged: () -> Void = {}
   var confirmUnmark: (String) -> Bool = confirm
 
   package func clearMarkUndo() { removedMarks.removeAll() }
 
-  private var selectedHistory: [ClipRow] {
+  var selectedHistory: [ClipRow] {
     list.table.selectedRowIndexes.compactMap { list.rows.indices.contains($0) ? list.rows[$0] : nil }
   }
 
@@ -171,6 +173,7 @@ import ClipStageStore
       if action == #selector(selectAllHistory) || action == #selector(demote) { menu.addItem(.separator()) }
       menu.addItem(withTitle: L(title), action: action, keyEquivalent: "").target = self
     }
+    addHistoryActions(to: menu)
     list.table.menu = menu
     records.run = { [weak self] in self?.showRecords() }
     guard let root = contentView else { return }
@@ -649,7 +652,10 @@ import ClipStageStore
     let configured = defaults.object(forKey: "markLimit") as? Int ?? 50
     var added = 0
     var full = false
-    defer { reload(preserveSelection: preserveSelection) }
+    defer {
+      reload(preserveSelection: preserveSelection)
+      if added > 0 { marksChanged() }
+    }
     do {
       for row in selected where !row.isMarked {
         switch try store.addMark(for: row.id, limit: min(200, max(10, configured)), hash: { $0.contentHash }) {
@@ -681,6 +687,7 @@ import ClipStageStore
       let removed = showingMarks ? try store.removeMarks(ids: selected.map(\.id)) : try store.removeMarks(for: selected)
       guard !removed.isEmpty else { return }
       removedMarks = removed
+      marksChanged()
       reload(preserveSelection: preserveSelection)
       toast.show(L("已取消标记 · 在标记栏按 ⌘Z 撤销"), near: self)
     } catch { report(error) }
@@ -691,6 +698,7 @@ import ClipStageStore
     do {
       try store.restoreMarks(removedMarks)
       removedMarks.removeAll()
+      marksChanged()
       reload()
       toast.show(L("已撤销取消标记"), near: self)
     } catch is StorageRejection {

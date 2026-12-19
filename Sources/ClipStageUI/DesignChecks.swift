@@ -1,5 +1,6 @@
 // Drive the actual panel on a private pasteboard and temporary repository only.
 import AppKit
+import ClipStageCore
 import ClipStageKit
 import ClipStageStore
 import PDFKit
@@ -676,6 +677,52 @@ extension MainPanel {
     print("PASS mark bulk limit, missing file feedback, contextual menu, confirmation and one-step undo")
   }
 
+  private func verifySmartActions() throws {
+    let board = poller.board
+    let type = NSPasteboard.PasteboardType.string.rawValue
+    let samples: [(SmartTextAction, String, String)] = [
+      (.formatJSON, #"{"a":[1]}"#, "{\n  \"a\": [\n    1\n  ]\n}"),
+      (.trim, "  Abc \n", "Abc"),
+      (.uppercase, "Abc", "ABC"),
+      (.lowercase, "Abc", "abc"),
+    ]
+    for (action, raw, expected) in samples {
+      let original = try ClipPayload(kind: "text", text: raw, assets: [(type, Data(raw.utf8))]).save(store, source: nil)
+      reload()
+      guard let sourceIndex = list.rows.firstIndex(where: { $0.id == original.id }) else { throw CocoaError(.fileReadUnknown) }
+      list.select(sourceIndex)
+      let before = try store.activeClips(limit: 20).count
+      guard let menu = list.table.menu else { throw CocoaError(.fileReadUnknown) }
+      menuNeedsUpdate(menu)
+      guard let entry = menu.items.first(where: { $0.identifier?.rawValue == "history.smartActions" }),
+            !entry.isHidden, let submenu = entry.submenu,
+            let index = SmartTextAction.allCases.firstIndex(of: action),
+            let selector = submenu.items[index + 1].action,
+            NSApp.sendAction(selector, to: submenu.items[index + 1].target, from: submenu.items[index + 1])
+      else { throw CocoaError(.fileReadUnknown) }
+      guard board.string(forType: .string) == expected, board.types?.contains(PasteboardPoller.marker) == true,
+            try store.activeClips(limit: 20).count == before else { throw CocoaError(.fileReadUnknown) }
+      let generation = board.changeCount
+      try runSmartAction(action, copy: false)
+      let rows = try store.activeClips(limit: 20)
+      guard rows.contains(original), rows.count == before + 1,
+            rows.contains(where: { $0.id != original.id && $0.text == expected }),
+            board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
+    }
+    let source = try ClipPayload(kind: "text", text: "Abc", assets: [(type, Data("Abc".utf8))]).save(store, source: nil)
+    try store.addMark(for: source.id, limit: 10)
+    lanes.selectedSegment = 1
+    switchLane()
+    try runSmartAction(.uppercase, copy: true)
+    guard board.string(forType: .string) == "ABC", try store.marks().first?.text == "Abc" else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    lanes.selectedSegment = 0
+    try store.reset()
+    switchLane()
+    print("PASS Smart Actions copy marked results and save separate history rows without rewriting source")
+  }
+
   package func exerciseDesign(_ render: (NSWindow, String) throws -> Void) throws {
     guard poller.board.name != .general else { throw CocoaError(.fileWriteNoPermission) }
     let payload = "clipstage-qr-check"
@@ -701,6 +748,7 @@ extension MainPanel {
     try verifyMarksLane(render)
     try verifyInlineBookmarks(render)
     try verifyMarkSafety()
+    try verifySmartActions()
     try render(self, "empty")
     poller.pausedByUser = true
     workspace.update()

@@ -151,4 +151,20 @@ import GRDB
               "预估超过硬上限拒绝标记且无副作用")
     }
 
+    reopened.limits = StorageLimits()
+    let detached = try reopened.ingest(kind: "image", title: "Detached screenshot", text: nil,
+                                      assets: [("public.png", Data([1, 2, 3]))], fingerprint: "detached-screenshot",
+                                      sourceBundle: nil, contentHash: nil, smart: false)
+    let detachedAssets = try reopened.assets(for: detached.id)
+    try reopened.hardDelete(detached.id)
+    check(try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 2) == .full,
+          "悬浮快照在历史删除后仍遵守标记数量上限")
+    check(try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 3) == .added
+        && reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 3) == .alreadyMarked,
+          "悬浮快照独立保存并去重，重复不占新增名额")
+    if let mark = try reopened.marks().first(where: { $0.fingerprint == detached.fingerprint }) {
+        check(try reopened.assets(for: mark.id).first?.1 == detachedAssets.first?.1,
+              "与历史解耦的悬浮标记保留完整资产")
+    } else { check(false, "悬浮标记写入后可读取") }
+
 }

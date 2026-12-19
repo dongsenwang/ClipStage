@@ -141,6 +141,7 @@ import ScreenCaptureKit
         panel.stage = { [weak self] row in self?.stages.show(row) }
         panel.settings = { [weak self] in self?.settings.show() }
         panel.maintain = { [weak self] in self?.retainHistory() }
+        panel.marksChanged = { [weak self] in self?.stageManager?.refreshBookmarkButtons() }
         panel.prepare = { [weak self] in self?.retainHistory(clean: false) }
         panel.pasteTargetProvider = { [weak self] in self?.resolvePasteTarget() }
         history = panel
@@ -188,6 +189,7 @@ import ScreenCaptureKit
         let manager = Stages(store: store, defaults: defaults)
         manager.board = board
         manager.selectPartner = { [weak self] row in self?.panel.compareFromStage(row) }
+        manager.marksChanged = { [weak self] in self?.history?.reload(ifChanged: true) }
         stageManager = manager
         return manager
     }
@@ -527,6 +529,7 @@ import ScreenCaptureKit
                 while !finished && Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.03)) }
                 guard finished else {throw CocoaError(.fileReadUnknown)}
             }
+            let beforeCaptureMarks = try store.markCount()
             let first = try sample(64), second = try sample(71)
             screenshot(first,pin:false)
             screenshot(second,pin:false)
@@ -546,6 +549,14 @@ import ScreenCaptureKit
             guard board.string(forType: .string) == "external" else { throw CocoaError(.fileWriteUnknown) }
             print("PASS cancelled encoding queue preserves board")
             print("PASS two queued screenshots, external change preserved")
+            guard try store.markCount() == beforeCaptureMarks,
+                  let image = try store.activeClips(limit: limit).first(where: { $0.kind == "image" }) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            print("PASS screenshots do not automatically enter Marks")
+            if CommandLine.arguments.contains("--render") {
+                try stages.verifyDeferredScreenshotSave(image, panel: panel)
+            }
         }
         print("PASS menu, isolated poll → database → panel → stage, seven preferences pages")
     }
