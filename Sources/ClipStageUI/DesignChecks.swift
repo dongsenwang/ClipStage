@@ -596,11 +596,19 @@ extension MainPanel {
     switchLane()
     undoUnmark()
     guard try store.markCount() == 1, list.rows.first?.isMarked == true else { throw CocoaError(.fileReadUnknown) }
+    guard makeFirstResponder(search), let searchEditor = search.currentEditor(), firstResponder === searchEditor
+    else { throw CocoaError(.fileReadUnknown) }
     try performGesture()
     guard try store.markCount() == 0, list.rows.isEmpty, try store.recordClips().isEmpty,
-          board.changeCount == before else { throw CocoaError(.fileReadUnknown) }
-    undoUnmark()
-    guard try store.markCount() == 1 else { throw CocoaError(.fileReadUnknown) }
+          board.changeCount == before, firstResponder === table else { throw CocoaError(.fileReadUnknown) }
+    guard let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+                                     context: nil, characters: "z", charactersIgnoringModifiers: "z",
+                                     isARepeat: false, keyCode: 6) else { throw CocoaError(.fileReadUnknown) }
+    sendEvent(undo)
+    guard try store.markCount() == 1, list.rows.first?.isMarked == true, board.changeCount == before
+    else { throw CocoaError(.fileReadUnknown) }
+    print("PASS inline bookmark click moves search focus to list and Command-Z restores mark")
     try store.reset()
     clearMarkUndo()
     lanes.selectedSegment = 0

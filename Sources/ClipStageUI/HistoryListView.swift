@@ -508,6 +508,7 @@ final class HistoryTable: NSTableView {
   override func mouseDown(with event: NSEvent) {
     cancelPendingSingleClick()
     if event.type == .leftMouseDown, let button = bookmark(at: convert(event.locationInWindow, from: nil)) {
+      window?.makeFirstResponder(self)
       trackBookmark(event, button: button)
       return
     }
