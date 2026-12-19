@@ -8,7 +8,7 @@
 
 ## 下载与安装
 
-[v0.2.7（构建 13）发布页](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.7)提供 [Apple 芯片版 DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.7/ClipStage-0.2.7-build13-arm64.dmg)，需要 macOS 14 或更高版本。
+[v0.2.8（构建 17）发布页](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.8)提供 [Apple 芯片版 DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.8/ClipStage-0.2.8-build17-arm64.dmg)，需要 macOS 14 或更高版本。
 
 1. 下载并打开 DMG，把 `ClipStage.app` 拖到镜像中的「应用程序」快捷方式。升级时先从菜单栏退出旧版 ClipStage。
 2. 从 Finder 的「应用程序」打开 ClipStage。打开后在菜单栏点 ClipStage 图标，或按 `⌥⌘V` 打开主面板。
@@ -17,7 +17,7 @@
 构建 13 的 DMG SHA-256
 
 ```text
-e5063551f038d461602369dd870d0ce08bfb35f836ba803b0ce7079606f56939
+fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
 ```
 
 ## 界面预览

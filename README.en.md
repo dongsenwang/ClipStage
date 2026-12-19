@@ -8,7 +8,7 @@ Left-click the menu-bar icon to open the main panel; right-click for quick actio
 
 ## Download and Install
 
-The [v0.2.7 release (build 13)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.7) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.7/ClipStage-0.2.7-build13-arm64.dmg) for macOS 14 or later.
+The [v0.2.8 release (build 17)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.8) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.8/ClipStage-0.2.8-build17-arm64.dmg) for macOS 14 or later.
 
 1. Open the downloaded DMG and drag `ClipStage.app` onto the **Applications** shortcut. When upgrading, quit the running copy from the menu bar first.
 2. Open ClipStage from **Applications** in Finder. Click the ClipStage menu-bar icon or press `⌥⌘V` to open the main panel.
@@ -17,7 +17,7 @@ The [v0.2.7 release (build 13)](https://github.com/dongsenwang/ClipStage/release
 DMG SHA-256 for build 13
 
 ```text
-e5063551f038d461602369dd870d0ce08bfb35f836ba803b0ce7079606f56939
+fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
 ```
 
 ## Screenshots
