@@ -89,6 +89,7 @@ import ClipStageStore
     let panel = NSPanel(
       contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
       defer: false)
+    panel.allowsToolTipsWhenApplicationIsInactive = true
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
     panel.isOpaque = false

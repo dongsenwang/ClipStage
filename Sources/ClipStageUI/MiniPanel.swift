@@ -23,6 +23,7 @@ import ClipStageKit
   init(_ panel: MainPanel) {
     self.panel = panel
     super.init(frame: .zero)
+    panel.allowsToolTipsWhenApplicationIsInactive = true
     autoresizingMask = [.width, .height]
     let expand = tool("arrow.up.left.and.arrow.down.right", "展开主面板") { [weak panel] in
       panel?.toggleMini()
@@ -139,7 +140,7 @@ import ClipStageKit
     preview.isEnabled = panel.current != nil
     pasteButton.isEnabled = panel.current != nil
     pasteButton.isHidden = panel.pasteTrigger != .confirm
-    preview.toolTip = L("在新视窗中打开")
+    preview.setToolHint("在新视窗中打开")
     preview.setAccessibilityLabel(L("在新视窗中打开") + " " + label)
   }
 }
@@ -162,7 +163,7 @@ extension MainPanel {
         systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
       button.accentOpacity = active ? 0.16 : 0
       button.contentTintColor = active ? Ink.accent : .labelColor
-      button.toolTip = L(button.languageKey)
+      button.setToolHint(button.languageKey, detail: "切换主面板的浮动层级", shortcut: "⇧⌘P")
       button.setAccessibilityLabel(L(button.languageKey))
     }
   }

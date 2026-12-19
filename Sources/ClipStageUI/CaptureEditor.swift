@@ -84,6 +84,7 @@ import Vision
     super.init(
       contentRect: .init(origin: .zero, size: size),
       styleMask: NSPanel.clipPanelStyle, backing: .buffered, defer: false)
+    allowsToolTipsWhenApplicationIsInactive = true
     useCompactTitlebar("ClipStage.editor")
     isReleasedWhenClosed = false
     level = .statusBar
@@ -114,7 +115,7 @@ import Vision
     for mode in MarkupCanvas.Mode.allCases {
       let i = mode.rawValue
       let button = tool(Self.icons[i], Self.labels[i]) { [weak self] in self?.select(mode) }
-      button.toolTip = L(Self.labels[i]) + "  " + String(i + 1)
+      button.setToolHint(Self.labels[i], detail: "在截图上绘制此标注", shortcut: String(i + 1))
       tools.append(button)
     }
     let color = NSColorWell()
@@ -127,7 +128,7 @@ import Vision
     color.setAccessibilityIdentifier("markup.color")
     color.heightAnchor.constraint(equalToConstant: 24).isActive = true
     color.widthAnchor.constraint(equalToConstant: 24).isActive = true
-    saveButton.toolTip = L("另存为") + "  ⌘S"
+    saveButton.setToolHint("另存为", shortcut: "⌘S")
     let pin = tool("pin", "钉为对比层") { [weak self] in self?.accept(true) }
     let recognize = tool("text.viewfinder", "提取文字和二维码") { [weak self] in self?.recognize(false) }
     let translate = tool("character.bubble", "翻译") { [weak self] in self?.recognize(true) }
@@ -185,9 +186,9 @@ import Vision
     reselectButton.isEnabled = canvas.edits.isEmpty
     reselectButton.toolTip = L("撤销所有标注后可重新选区")
     undoButton.isEnabled = canvas.canUndo || reselect != nil
-    undoButton.toolTip = canvas.canUndo ? L("撤销") + "  ⌘Z" : L("重新选区")
+    undoButton.setToolHint(canvas.canUndo ? "撤销" : "重新选区", shortcut: canvas.canUndo ? "⌘Z" : nil)
     redoButton.isEnabled = canvas.canRedo
-    redoButton.toolTip = L("重做") + "  ⇧⌘Z"
+    redoButton.setToolHint("重做", shortcut: "⇧⌘Z")
     longButton.isEnabled = canvas.edits.isEmpty
     longButton.toolTip = L("标注前启动滚动长图")
     status.stringValue =

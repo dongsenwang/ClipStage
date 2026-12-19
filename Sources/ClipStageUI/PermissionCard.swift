@@ -81,6 +81,7 @@ import ClipStageKit
     self.granted = granted
     super.init(contentRect: NSRect(x: 0, y: 0, width: 468, height: Bundle.main.bundleURL.pathExtension.lowercased() == "app" ? 114 : 148),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    allowsToolTipsWhenApplicationIsInactive = true
     isReleasedWhenClosed = false
     level = .floating
     isFloatingPanel = true

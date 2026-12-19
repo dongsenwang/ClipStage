@@ -30,6 +30,11 @@ import os
 @MainActor package final class Button: NSButton {
   var run: () -> Void = {}
   var languageKey = ""
+  private var hint: (title: String, detail: String?, shortcut: String?)?
+  func setToolHint(_ title: String, detail: String? = nil, shortcut: String? = nil) {
+    hint = (title, detail, shortcut)
+    toolTip = ToolHints.text(title, detail: detail, shortcut: shortcut)
+  }
   func primaryStyle() {
     isBordered = false
     wantsLayer = true
@@ -83,8 +88,9 @@ import os
   }
 
   @objc private func relabel() {
+    if let hint { toolTip = ToolHints.text(hint.title, detail: hint.detail, shortcut: hint.shortcut) }
     if languageKey.isEmpty { return }
-    if imagePosition == .imageOnly { toolTip = L(languageKey) } else { title = L(languageKey) }
+    if imagePosition != .imageOnly { title = L(languageKey) }
     setAccessibilityLabel(L(languageKey))
   }
   package convenience init(_ title: String, _ action: @escaping () -> Void) {

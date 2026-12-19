@@ -27,7 +27,7 @@ enum Ink {
   b.imagePosition = .imageOnly
   b.bezelStyle = .accessoryBarAction
   b.isBordered = false
-  b.toolTip = L(label)
+  b.setToolHint(label)
   b.setAccessibilityIdentifier("tool." + name)
   b.setAccessibilityLabel(L(label))
   b.widthAnchor.constraint(equalToConstant: 28).isActive = true
@@ -249,9 +249,11 @@ final class PreviewText: NSTextView {
     viewer.image = NSImage(systemSymbolName: "macwindow.badge.plus", accessibilityDescription: nil)
     viewer.imagePosition = .imageOnly
     viewer.setAccessibilityIdentifier("history.openViewer")
-    viewer.toolTip = L("在新视窗中打开") + "  ⌘O"
-    mini.toolTip = L("缩略模式") + "  ⌘M"
-    above.toolTip = L("主面板置顶") + "  ⇧⌘P"
+    viewer.setToolHint("在新视窗中打开", shortcut: "⌘O")
+    mini.setToolHint("缩略模式", shortcut: "⌘M")
+    above.setToolHint("主面板置顶", shortcut: "⇧⌘P")
+    prefs.setToolHint("设置", shortcut: "⌘,")
+    pin.setToolHint("置顶或取消", shortcut: "⌘P")
     above.setAccessibilityIdentifier("history.keepAbove")
     info.font = .systemFont(ofSize: 11.5)
     count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -434,7 +436,13 @@ final class PreviewText: NSTextView {
     pin.isHidden = empty || panel.showingMarks
     bookmark.image = NSImage(systemSymbolName: row?.isMarked == true ? "bookmark.fill" : "bookmark",
                              accessibilityDescription: L("标记或取消标记"))
-    bookmark.toolTip = L("标记或取消标记") + "  ⇧⌘M"
+    bookmark.setToolHint("标记或取消标记", shortcut: "⇧⌘M")
+    let deleteLabel = panel.showingMarks ? "取消标记" : "删除"
+    trash.setToolHint(deleteLabel, shortcut: "⌘⌫")
+    trash.setAccessibilityLabel(L(deleteLabel))
+    longShot.setToolHint("滚动长图", shortcut: "⇧⌘L")
+    camera.setToolHint("区域截图", shortcut: panel.defaults.string(forKey: "name1") ?? "⌥⌘S")
+    windowShot.setToolHint("窗口截图", shortcut: panel.defaults.string(forKey: "name2") ?? "⌥⌘W")
     for item in [hint, subhint, mark] { item.isHidden = !empty }
     cancel.isHidden = first == nil
     swap.isHidden = first == nil || first?.id == row?.id

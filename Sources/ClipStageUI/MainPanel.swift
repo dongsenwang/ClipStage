@@ -130,6 +130,7 @@ import ClipStageStore
       styleMask: NSPanel.clipPanelStyle,
       backing: .buffered,
       defer: false)
+    allowsToolTipsWhenApplicationIsInactive = true
     useCompactTitlebar("ClipStage.history")
     minSize = .init(width: 760, height: 440)
     hasShadow = true

@@ -745,6 +745,21 @@ extension MainPanel {
     print("PASS Vision QR and OCR private board")
     try store.reset()
     toggle()
+    guard allowsToolTipsWhenApplicationIsInactive,
+          [workspace.longShot, workspace.camera, workspace.windowShot, workspace.above, workspace.mini,
+           workspace.prefs, workspace.viewer, workspace.pin, workspace.bookmark, workspace.trash, workspace.copy]
+            .allSatisfy({ $0.toolTip?.contains(" · ") == true }) else { throw CocoaError(.fileReadUnknown) }
+    toggleMini()
+    guard mini?.window?.allowsToolTipsWhenApplicationIsInactive == true,
+          [mini?.above, mini?.previous, mini?.next].allSatisfy({ $0?.toolTip?.contains(" · ") == true })
+    else { throw CocoaError(.fileReadUnknown) }
+    toggleMini()
+    lanes.selectedSegment = 1
+    switchLane()
+    guard workspace.trash.toolTip == ToolHints.text("取消标记", shortcut: "⌘⌫") else { throw CocoaError(.fileReadUnknown) }
+    lanes.selectedSegment = 0
+    switchLane()
+    print("PASS inactive history and mini tooltips and Marks removal wording")
     try verifyMarksLane(render)
     try verifyInlineBookmarks(render)
     try verifyMarkSafety()
@@ -1633,7 +1648,7 @@ extension MainPanel {
 
 extension CaptureEditor {
   func verifyMarkupToolbar(_ render: (NSWindow, String) throws -> Void) throws {
-    guard let root = contentView, tools.count == MarkupCanvas.Mode.allCases.count,
+    guard allowsToolTipsWhenApplicationIsInactive, let root = contentView, tools.count == MarkupCanvas.Mode.allCases.count,
           tools.count == Self.labels.count, tools.count == Self.icons.count,
           tools.allSatisfy({ $0.image != nil }), segments.count == 3 else { throw CocoaError(.fileReadUnknown) }
     let saved = frame
@@ -1646,9 +1661,12 @@ extension CaptureEditor {
       let buttons = segments.flatMap { $0.arrangedSubviews }.filter { !$0.isHidden }
       let frames = buttons.map { $0.convert($0.alignmentRect(forFrame: $0.bounds), to: root) }
       guard longButton.accessibilityLabel() == L("滚动长图"), longButton.toolTip != nil,
-            tools.allSatisfy({ $0.accessibilityLabel() == L($0.languageKey) && $0.toolTip == L($0.languageKey) + "  " + String(tools.firstIndex(of: $0)! + 1) }),
+            tools.enumerated().allSatisfy({ index, button in
+              button.accessibilityLabel() == L(button.languageKey)
+                && button.toolTip == ToolHints.text(button.languageKey, detail: "在截图上绘制此标注", shortcut: String(index + 1))
+            }),
             segments.last?.arrangedSubviews.last?.accessibilityLabel() == L("完成"),
-            overflow.accessibilityLabel() == L("更多操作"), overflow.toolTip == L("更多操作"),
+            overflow.accessibilityLabel() == L("更多操作"), overflow.toolTip == ToolHints.text("更多操作"),
             segments.allSatisfy({ $0.spacing == 3 }),
             tools[0].convert(tools[0].bounds, to: root).minX >= 78,
             rects[0].maxX <= rects[1].minX, rects[1].maxX <= rects[2].minX,

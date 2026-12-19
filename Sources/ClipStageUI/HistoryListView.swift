@@ -73,7 +73,8 @@ import ClipStageKit
                                   accessibilityDescription: label)?
       .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
     cell.bookmark.contentTintColor = row.isMarked ? Ink.accent : Ink.muted
-    cell.bookmark.toolTip = label
+    cell.bookmark.toolTip = ToolHints.text(row.isMarked ? "取消此条标记" : "标记此条",
+                                           detail: row.isMarked ? "取消此条的独立标记" : "保存此条的独立快照")
     cell.bookmark.setAccessibilityLabel(label)
     cell.bookmark.toggle = { [weak self] in self?.toggleBookmark(id) }
     cell.needsLayout = true

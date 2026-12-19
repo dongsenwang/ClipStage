@@ -152,19 +152,31 @@ import GRDB
     }
 
     reopened.limits = StorageLimits()
-    let detached = try reopened.ingest(kind: "image", title: "Detached screenshot", text: nil,
-                                      assets: [("public.png", Data([1, 2, 3]))], fingerprint: "detached-screenshot",
-                                      sourceBundle: nil, contentHash: nil, smart: false)
+    guard let context = CGContext(data: nil, width: 800, height: 400, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let image = context.makeImage() else { throw CocoaError(.fileReadUnknown) }
+    let created = try ClipPayload.image(image).save(reopened, source: nil)
+    guard let detached = try reopened.activeClips(limit: 20).first(where: { $0.id == created.id }),
+          let originalThumbnail = detached.thumbPath else { throw CocoaError(.fileReadUnknown) }
     let detachedAssets = try reopened.assets(for: detached.id)
     try reopened.hardDelete(detached.id)
+    try reopened.removeOrphans()
+    check(!FileManager.default.fileExists(atPath: originalThumbnail),
+          "延迟保存夹具的原历史缩略图已回收")
     check(try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 2) == .full,
           "悬浮快照在历史删除后仍遵守标记数量上限")
     check(try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 3) == .added
         && reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 3) == .alreadyMarked,
           "悬浮快照独立保存并去重，重复不占新增名额")
-    if let mark = try reopened.marks().first(where: { $0.fingerprint == detached.fingerprint }) {
+    if let mark = try reopened.marks().first(where: { $0.fingerprint == detached.fingerprint }),
+       let thumbnail = mark.thumbPath {
+        let permissions = try FileManager.default.attributesOfItem(atPath: thumbnail)[.posixPermissions] as? Int
+        let bitmap = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: thumbnail)))
         check(try reopened.assets(for: mark.id).first?.1 == detachedAssets.first?.1,
               "与历史解耦的悬浮标记保留完整资产")
-    } else { check(false, "悬浮标记写入后可读取") }
+        check(permissions == 0o600 && bitmap?.pixelsWide == 512 && bitmap?.pixelsHigh == 256,
+              "悬浮标记重建 512 像素缩略图并以 0600 保存")
+    } else { check(false, "悬浮标记和重建的缩略图可读取") }
 
 }

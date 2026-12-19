@@ -151,6 +151,10 @@ private final class Handle: NSView {
   }
   package func verifyDeferredScreenshotSave(_ row: ClipRow, panel: MainPanel) throws {
     guard board.name != .general, let window = show(row) else { throw CocoaError(.fileWriteNoPermission) }
+    guard window.allowsToolTipsWhenApplicationIsInactive,
+          [window.imageBookmark, window.saveImageButton, window.moreButton, window.lockButton]
+            .allSatisfy({ $0.toolTip?.contains(" · ") == true }) else { throw CocoaError(.fileReadUnknown) }
+    print("PASS floating image tooltips remain enabled when inactive")
     let png = try PNGFileSave.data(from: window.assets)
     let originalSaver = pngSave
     let originalPanelSaver = panel.pngSave
@@ -189,6 +193,7 @@ private final class Handle: NSView {
     window.toggleImageMark()
     guard try store.markCount() == initialMarks + 1,
           let recreated = try store.marks().first(where: { $0.markKey == row.markKey }),
+          let thumbnail = recreated.thumbPath, FileManager.default.fileExists(atPath: thumbnail),
           try PNGFileSave.data(from: store.assets(for: recreated.id)) == png else {
       throw CocoaError(.fileReadUnknown)
     }
@@ -203,10 +208,18 @@ private final class Handle: NSView {
     guard board.data(forType: .png) == png else { throw CocoaError(.fileReadUnknown) }
     window.toggleImageMark()
     guard try store.markCount() == initialMarks else { throw CocoaError(.fileReadUnknown) }
+    // Another writer can add a mark while this button still shows the saved-state toggle off.
+    try store.addMark(snapshot: window.row, assets: window.assets, limit: initialMarks + 1)
+    window.toggleImageMark()
+    guard try store.markCount() == initialMarks + 1,
+          window.imageBookmark.accessibilityLabel() == L("取消标记") else { throw CocoaError(.fileReadUnknown) }
+    window.toggleImageMark()
+    guard try store.markCount() == initialMarks else { throw CocoaError(.fileReadUnknown) }
+    print("PASS stale floating Save to Marks action preserves an existing bookmark")
     panel.lanes.selectedSegment = 0
     panel.switchLane()
     panel.close()
-    print("PASS Deferred PNG export and marking from history, Marks and floating screenshot after history removal")
+    print("PASS Deferred PNG export, independent marking and regenerated thumbnail after history removal")
   }
 
   package func closeAll() { for stage in windows { stage.close() } }
@@ -292,25 +305,28 @@ private final class Handle: NSView {
     let label = L(imageMarked ? "取消标记" : "保存进标记列")
     imageBookmark.image = NSImage(systemSymbolName: imageMarked ? "bookmark.fill" : "bookmark",
                                   accessibilityDescription: label)
-    imageBookmark.toolTip = label
+    imageBookmark.setToolHint(imageMarked ? "取消标记" : "保存进标记列")
     imageBookmark.setAccessibilityLabel(label)
   }
 
   func toggleImageMark() {
     guard row.kind == "image", let manager else { return }
     do {
-      let keys = try manager.store.markedKeys()
-      if keys.contains(row.markKey) || keys.contains(row.fingerprint) {
-        try manager.store.removeMarks(for: [row])
-        manager.toast.show(L("已取消标记"), near: self)
+      if imageMarked {
+        let removed = try manager.store.removeMarks(for: [row])
+        if !removed.isEmpty { manager.toast.show(L("已取消标记"), near: self) }
       } else {
         let limit = manager.defaults.object(forKey: "markLimit") as? Int ?? 50
         let result = try manager.store.addMark(snapshot: row, assets: assets, limit: min(200, max(10, limit)))
-        guard result != .full else {
+        switch result {
+        case .full:
           manager.toast.show(L("已达标记上限，请先取消旧标记"), near: self)
           return
+        case .alreadyMarked:
+          manager.toast.show(L("已在标记列中"), near: self)
+        case .added:
+          manager.toast.show(L("已保存进标记列"), near: self)
         }
-        manager.toast.show(L("已保存进标记列"), near: self)
       }
       manager.refreshBookmarkButtons()
       manager.marksChanged()
@@ -398,6 +414,7 @@ private final class Handle: NSView {
       viewer
       ? "ClipStage · "
         + L(row.kind == "files" ? "文件" : row.kind == "image" ? "图片" : row.isLink ? "链接" : "文本") : ""
+    allowsToolTipsWhenApplicationIsInactive = true
     useCompactTitlebar(viewer ? "ClipStage.viewer" : "ClipStage.stage")
     isMovableByWindowBackground = true
     backgroundColor = .clear
