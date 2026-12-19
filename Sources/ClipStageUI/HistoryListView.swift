@@ -12,6 +12,7 @@ import ClipStageKit
     return cache
   }()
   var changed: () -> Void = {}
+  var toggleBookmark: (String) -> Void = { _ in }
   let table = HistoryTable()
   private(set) var rows = [ClipRow]()
   private var rowByID = [String: ClipRow]()
@@ -56,9 +57,6 @@ import ClipStageKit
         .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
       cell.badge.contentTintColor = Ink.accent
       cell.addSubview(cell.badge)
-      cell.bookmark.image = NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: L("已标记"))?
-        .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-      cell.bookmark.contentTintColor = Ink.accent
       cell.addSubview(cell.bookmark)
       cell.addTrackingArea(
         NSTrackingArea(
@@ -70,7 +68,14 @@ import ClipStageKit
     cell.imageView?.image = NSImage(
       systemSymbolName: row.symbol, accessibilityDescription: row.kind)
     cell.badge.isHidden = !row.pinned
-    cell.bookmark.isHidden = !row.isMarked
+    let label = L(row.isMarked ? "取消此条标记" : "标记此条")
+    cell.bookmark.image = NSImage(systemSymbolName: row.isMarked ? "bookmark.fill" : "bookmark",
+                                  accessibilityDescription: label)?
+      .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+    cell.bookmark.contentTintColor = row.isMarked ? Ink.accent : Ink.muted
+    cell.bookmark.toolTip = label
+    cell.bookmark.setAccessibilityLabel(label)
+    cell.bookmark.toggle = { [weak self] in self?.toggleBookmark(id) }
     cell.needsLayout = true
     if let path = row.thumbPath, let cache = self?.thumbnails {
       if let image = cache.object(forKey: path as NSString) {
@@ -144,7 +149,11 @@ import ClipStageKit
     table.setFrameSize(.init(width: table.frame.width, height: contentSize.height))
   }
 
-  func show(_ items: [ClipRow], select id: String? = nil, query: String = "") {
+  func show(_ items: [ClipRow], select id: String? = nil, query: String = "",
+            preserveSelection: Bool = false) {
+    let selectedIDs = preserveSelection
+      ? Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil }) : []
+    let anchorID = preserveSelection ? table.selectionAnchor.flatMap { rows.indices.contains($0) ? rows[$0].id : nil } : nil
     let queryChanged = self.query != query
     self.query = query
     table.resetSelectionAnchor()
@@ -166,7 +175,13 @@ import ClipStageKit
       })
     source.apply(snapshot, animatingDifferences: false)
     tile()
-    if !rows.isEmpty { select(rows.firstIndex { $0.id == id } ?? 0) }
+    if preserveSelection {
+      table.selectRowIndexes(IndexSet(rows.indices.filter { selectedIDs.contains(rows[$0].id) }),
+                             byExtendingSelection: false)
+      table.setSelectionAnchor(anchorID.flatMap { id in rows.firstIndex { $0.id == id } })
+    } else if !rows.isEmpty {
+      select(rows.firstIndex { $0.id == id } ?? 0)
+    }
   }
   func select(_ n: Int) {
     guard !rows.isEmpty else { return }
@@ -177,10 +192,10 @@ import ClipStageKit
   }
 }
 
-private final class HistoryCell: NSTableCellView {
+final class HistoryCell: NSTableCellView {
   var loading: Task<Void, Never>?
   let badge = NSImageView()
-  let bookmark = NSImageView()
+  let bookmark = HistoryBookmarkButton()
   let swatch = ColorSwatch(frame: NSRect(x: 10, y: 13, width: 28, height: 28))
   private var hovered = false { didSet { needsDisplay = true } }
   override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -201,13 +216,35 @@ private final class HistoryCell: NSTableCellView {
   override func layout() {
     super.layout()
     badge.frame = .init(x: bounds.width - 28, y: 29, width: 14, height: 14)
-    bookmark.frame = .init(x: bounds.width - (badge.isHidden ? 28 : 46), y: 29, width: 14, height: 14)
-    let badgeWidth: CGFloat = (badge.isHidden ? 0 : 18) + (bookmark.isHidden ? 0 : 18)
+    bookmark.frame = .init(x: bounds.width - (badge.isHidden ? 32 : 50), y: 25, width: 22, height: 22)
+    let badgeWidth: CGFloat = badge.isHidden ? 18 : 36
     heading.frame = .init(
       x: 50, y: 27, width: max(0, bounds.width - 64 - badgeWidth), height: 19)
     note.frame = .init(x: 50, y: 8, width: max(0, bounds.width - 64), height: 17)
   }
 }
+final class HistoryBookmarkButton: NSButton {
+  var toggle: () -> Void = {}
+
+  init() {
+    super.init(frame: .zero)
+    isBordered = false
+    imagePosition = .imageOnly
+    imageScaling = .scaleNone
+    focusRingType = .none
+    target = self
+    action = #selector(activateBookmark)
+    setAccessibilityIdentifier("history.inlineBookmark")
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  @objc func activateBookmark() { toggle() }
+
+  // The table owns mouse tracking. Accessibility still exposes the button action.
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private final class HistoryMarquee: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func draw(_ dirtyRect: NSRect) {
@@ -434,8 +471,46 @@ final class HistoryTable: NSTableView {
     exporting = true
   }
   func endedDragging() { exporting = false }
+  private func bookmark(at point: NSPoint) -> HistoryBookmarkButton? {
+    guard visibleRect.contains(point) else { return nil }
+    let index = row(at: point)
+    guard index >= 0, let cell = view(atColumn: 0, row: index, makeIfNecessary: false) as? HistoryCell,
+          cell.bookmark.frame.contains(cell.convert(point, from: self)) else { return nil }
+    return cell.bookmark
+  }
+
+  func isBookmarkHit(_ event: NSEvent) -> Bool {
+    bookmark(at: convert(event.locationInWindow, from: nil)) != nil
+  }
+
+  private func trackBookmark(_ down: NSEvent, button: HistoryBookmarkButton) {
+    guard let window else { return }
+    let toggle = button.toggle
+    var moved = false
+    while window.isVisible {
+      guard let event = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged],
+        until: Date().addingTimeInterval(0.04), inMode: .eventTracking, dequeue: true) else {
+        if NSEvent.pressedMouseButtons & 1 == 0 { return }
+        continue
+      }
+      let dx = event.locationInWindow.x - down.locationInWindow.x
+      let dy = event.locationInWindow.y - down.locationInWindow.y
+      moved = moved || hypot(dx, dy) >= 4
+      if event.type == .leftMouseUp {
+        if !moved, down.clickCount == 1, bookmark(at: convert(event.locationInWindow, from: nil)) === button {
+          toggle()
+        }
+        return
+      }
+    }
+  }
+
   override func mouseDown(with event: NSEvent) {
     cancelPendingSingleClick()
+    if event.type == .leftMouseDown, let button = bookmark(at: convert(event.locationInWindow, from: nil)) {
+      trackBookmark(event, button: button)
+      return
+    }
     window?.makeFirstResponder(self)
     guard event.type == .leftMouseDown else { super.mouseDown(with: event); return }
     let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])

@@ -178,6 +178,10 @@ import ClipStageStore
     workspace.autoresizingMask = [.width, .height]
     root.addSubview(workspace)
     list.changed = { [weak self] in self?.workspace.update() }
+    list.toggleBookmark = { [weak self] id in
+      guard let self, let row = list.rows.first(where: { $0.id == id }) else { return }
+      toggleMarks([row], preserveSelection: true)
+    }
   }
   // AppKit also changes selection during search, reload and keyboard navigation.
   @objc private func clickHistory(_ table: NSTableView) {
@@ -373,6 +377,10 @@ import ClipStageStore
     search.stringValue = ""
   }
   package func reload(ifChanged: Bool = false) {
+    reload(ifChanged: ifChanged, preserveSelection: false)
+  }
+
+  private func reload(ifChanged: Bool = false, preserveSelection: Bool) {
     do {
       let (active, recordCount) = try store.snapshot(limit: limit)
       let keys = try store.markedKeys()
@@ -385,10 +393,10 @@ import ClipStageStore
       records.toolTip = String(format: L("记录 %d 条 · 最多 %d 天，超限提前清理"), recordCount, days)
       if ifChanged && rows == fresh { return }
       let selected = list.table.selectedRowIndexes
-      let keep = ifChanged && selected.count > 1
+      let keep = !preserveSelection && ifChanged && selected.count > 1
         ? Set(selected.compactMap { list.rows.indices.contains($0) ? list.rows[$0].id : nil }) : []
       rows = fresh
-      filter()
+      applyFilter(preserveSelection: preserveSelection)
       if !keep.isEmpty {
         let matching = IndexSet(list.rows.indices.filter { keep.contains(list.rows[$0].id) })
         list.table.selectRowIndexes(matching, byExtendingSelection: false)
@@ -409,7 +417,9 @@ import ClipStageStore
     filter()
     makeFirstResponder(list.table)
   }
-  @objc func filter() {
+  @objc func filter() { applyFilter(preserveSelection: false) }
+
+  private func applyFilter(preserveSelection: Bool) {
     closeQuickLook(focus: false)
     pendingSearch?.cancel()
     pendingSearch = nil
@@ -424,7 +434,7 @@ import ClipStageStore
     let selected = mini == nil ? nil : current?.id
     let preferred = selected.flatMap { id in result.first(where: { $0.id == id }) }
       ?? (showingMarks ? result.first : result.max { $0.lastCopiedAt < $1.lastCopiedAt })
-    list.show(result, select: preferred?.id, query: query)
+    list.show(result, select: preferred?.id, query: query, preserveSelection: preserveSelection)
     workspace.update()
   }
   package override func sendEvent(_ event: NSEvent) {
@@ -440,6 +450,10 @@ import ClipStageStore
       let escape = event.type == .keyDown && event.keyCode == 53 && hoverDetail.detail != nil && !quickLookActive
       hoverDetail.dismiss()
       if escape { return }
+    }
+    if event.type == .leftMouseDown, attachedSheet == nil, mini == nil, list.table.isBookmarkHit(event) {
+      list.table.mouseDown(with: event)
+      return
     }
     if event.type == .leftMouseDown,
        !selectionKeys.isEmpty || event.modifierFlags.contains(.option), attachedSheet == nil, mini == nil {
@@ -624,17 +638,18 @@ import ClipStageStore
     reload()
   }
 
-  @objc func toggleMark() {
-    let selected = selectedHistory
+  @objc func toggleMark() { toggleMarks(selectedHistory, preserveSelection: false) }
+
+  private func toggleMarks(_ selected: [ClipRow], preserveSelection: Bool) {
     guard !selected.isEmpty else { return }
     if selected.allSatisfy(\.isMarked) {
-      unmark(selected)
+      unmark(selected, preserveSelection: preserveSelection)
       return
     }
     let configured = defaults.object(forKey: "markLimit") as? Int ?? 50
     var added = 0
     var full = false
-    defer { reload() }
+    defer { reload(preserveSelection: preserveSelection) }
     do {
       for row in selected where !row.isMarked {
         switch try store.addMark(for: row.id, limit: min(200, max(10, configured)), hash: { $0.contentHash }) {
@@ -654,7 +669,7 @@ import ClipStageStore
     } catch { report(error) }
   }
 
-  private func unmark(_ selected: [ClipRow]) {
+  private func unmark(_ selected: [ClipRow], preserveSelection: Bool = false) {
     if selected.count > 1 {
       let title = String(format: L("确认取消 %d 项标记？"), selected.count)
       busy = true
@@ -666,7 +681,7 @@ import ClipStageStore
       let removed = showingMarks ? try store.removeMarks(ids: selected.map(\.id)) : try store.removeMarks(for: selected)
       guard !removed.isEmpty else { return }
       removedMarks = removed
-      reload()
+      reload(preserveSelection: preserveSelection)
       toast.show(L("已取消标记 · 在标记栏按 ⌘Z 撤销"), near: self)
     } catch { report(error) }
   }

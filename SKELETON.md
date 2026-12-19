@@ -1,4 +1,4 @@
-# ClipStage 0.2.7（构建 11）macOS 工程结构
+# ClipStage 0.2.7（构建 12）macOS 工程结构
 
 本工程交付 macOS 菜单栏应用。其他平台各自维护应用包。Package.swift 的非 macOS 分支只提供共享领域模型，供其他工程引用。
 
@@ -11,7 +11,7 @@
 | ClipStage | Sources/ClipStage | 应用入口、单实例、生命周期和按需验收入口 |
 | ClipStageChecks | Sources/ClipStageChecks | 独立断言程序 clipstage-checks |
 
-标记通过 `mark` 和 `mark_asset` 存储独立快照。去重以内容哈希为先，并保留原指纹作为历史回填时的关联键。文件资产保存路径引用。主面板处理多选取消确认和一次撤销，撤销保留原标记时间。
+标记通过 `mark` 和 `mark_asset` 存储独立快照。去重以内容哈希为先，并保留原指纹作为历史回填时的关联键。文件资产保存路径引用。HistoryTable 独立处理行内书签的鼠标事件，主面板处理多选取消确认和一次撤销，撤销保留原标记时间。
 
 ## 本地验证
 

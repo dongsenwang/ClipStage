@@ -525,6 +525,89 @@ extension MainPanel {
     print("PASS Marks lane, duplicate badges, browse isolation and permanent unmark")
   }
 
+  private func verifyInlineBookmarks(_ render: (NSWindow, String) throws -> Void) throws {
+    let table = list.table
+    let board = poller.board
+    let type = NSPasteboard.PasteboardType.string.rawValue
+    let originalStartDrag = table.startDrag
+    var exported = false
+    table.startDrag = { _, _ in exported = true }
+    defer { table.startDrag = originalStartDrag }
+    for i in 0..<3 {
+      let text = "Inline bookmark fixture \(i + 1)"
+      let row = try store.ingest(kind: "text", title: text, text: text, assets: [(type, Data(text.utf8))],
+                                 fingerprint: text, sourceBundle: nil, contentHash: nil, smart: false)
+      if i == 0 { try store.setPinned(row.id, true) }
+    }
+    reload()
+    contentView?.layoutSubtreeIfNeeded()
+    let selected: IndexSet = [1, 2]
+    table.selectRowIndexes(selected, byExtendingSelection: false)
+    table.setSelectionAnchor(1)
+    let pinned = list.rows[0]
+    let before = board.changeCount
+    let liveGeneration = NSPasteboard.general.changeCount
+
+    func cell() throws -> HistoryCell {
+      table.layoutSubtreeIfNeeded()
+      guard let view = table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HistoryCell else {
+        throw CocoaError(.fileReadUnknown)
+      }
+      view.layoutSubtreeIfNeeded()
+      return view
+    }
+    func performGesture(count: Int = 1, flags: NSEvent.ModifierFlags = [], drag: Bool = false) throws {
+      let view = try cell()
+      let frame = view.bookmark.frame
+      let start = view.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+      let end = drag ? NSPoint(x: start.x - 35, y: start.y + 8) : start
+      func event(_ type: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+        guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+          eventNumber: 1, clickCount: count, pressure: 1) else { throw CocoaError(.fileReadUnknown) }
+        return event
+      }
+      NSApp.postEvent(try event(.leftMouseUp, end), atStart: true)
+      if drag { NSApp.postEvent(try event(.leftMouseDragged, end), atStart: true) }
+      sendEvent(try event(.leftMouseDown, start))
+    }
+
+    let hollow = try cell()
+    guard hollow.bookmark.accessibilityLabel() == L("标记此条"),
+          !hollow.badge.isHidden, !hollow.bookmark.frame.intersects(hollow.badge.frame),
+          !hollow.heading.frame.intersects(hollow.bookmark.frame) else { throw CocoaError(.fileReadUnknown) }
+    try performGesture(flags: [.option, .shift], drag: true)
+    guard try store.markCount() == 0, table.marqueeRect == nil, !exported else { throw CocoaError(.fileReadUnknown) }
+
+    try performGesture(flags: .command)
+    guard try store.markCount() == 1, list.rows.first?.id == pinned.id,
+          list.rows.first?.isMarked == true, try cell().bookmark.accessibilityLabel() == L("取消此条标记")
+    else { throw CocoaError(.fileReadUnknown) }
+    try render(self, "inline-bookmarks")
+    try performGesture(count: 2)
+    guard try store.markCount() == 1 else { throw CocoaError(.fileReadUnknown) }
+    try performGesture()
+    guard try store.markCount() == 0, list.rows.first?.isMarked == false,
+          table.selectedRowIndexes == selected, table.selectionAnchor == 1,
+          board.changeCount == before, NSPasteboard.general.changeCount == liveGeneration,
+          !exported, table.marqueeRect == nil, isVisible else { throw CocoaError(.fileReadUnknown) }
+
+    lanes.selectedSegment = 1
+    switchLane()
+    undoUnmark()
+    guard try store.markCount() == 1, list.rows.first?.isMarked == true else { throw CocoaError(.fileReadUnknown) }
+    try performGesture()
+    guard try store.markCount() == 0, list.rows.isEmpty, try store.recordClips().isEmpty,
+          board.changeCount == before else { throw CocoaError(.fileReadUnknown) }
+    undoUnmark()
+    guard try store.markCount() == 1 else { throw CocoaError(.fileReadUnknown) }
+    try store.reset()
+    clearMarkUndo()
+    lanes.selectedSegment = 0
+    switchLane()
+    print("PASS inline bookmark symbols, clicks, undo and pasteboard, drag, marquee and selection isolation")
+  }
+
   private func verifyMarkSafety() throws {
     let type = NSPasteboard.PasteboardType.string.rawValue
     let originalLimit = defaults.object(forKey: "markLimit")
@@ -608,6 +691,7 @@ extension MainPanel {
     try store.reset()
     toggle()
     try verifyMarksLane(render)
+    try verifyInlineBookmarks(render)
     try verifyMarkSafety()
     try render(self, "empty")
     poller.pausedByUser = true

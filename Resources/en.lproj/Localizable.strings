@@ -268,3 +268,6 @@
 "已标记 %d / 上限 %d" = "Marked %d / %d";
 "永久清除历史、记录和标记，并恢复默认设置？" = "Permanently clear history, records and marks, and restore default settings?";
 "存储空间不足，本次复制未收录。请取消旧标记或调整存储设置" = "Storage is full. This copy was skipped. Unmark old items or adjust storage settings.";
+
+"标记此条" = "Mark item";
+"取消此条标记" = "Unmark item";
