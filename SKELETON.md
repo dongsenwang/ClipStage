@@ -1,4 +1,4 @@
-# ClipStage 0.2.7（构建 10）macOS 工程结构
+# ClipStage 0.2.7（构建 11）macOS 工程结构
 
 本工程交付 macOS 菜单栏应用。其他平台各自维护应用包。Package.swift 的非 macOS 分支只提供共享领域模型，供其他工程引用。
 

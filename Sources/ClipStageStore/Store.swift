@@ -101,6 +101,19 @@ package final class Store {
                 );
                 """)
         }
+        m.registerMigration("v6-mark-content-hash") { db in
+            // Preserve Build 10's derived association before the original history row can expire.
+            try db.execute(sql: """
+                UPDATE mark
+                SET contentHash = (
+                    SELECT NULLIF(clip.contentHash, '') FROM clip WHERE clip.fingerprint = mark.fingerprint
+                )
+                WHERE NULLIF(mark.contentHash, '') IS NULL AND EXISTS (
+                    SELECT 1 FROM clip WHERE clip.fingerprint = mark.fingerprint
+                    AND NULLIF(clip.contentHash, '') IS NOT NULL
+                )
+                """)
+        }
         return m
     }()
 

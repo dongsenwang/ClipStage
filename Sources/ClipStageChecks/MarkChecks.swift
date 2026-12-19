@@ -3,6 +3,7 @@ import ClipStageCore
 import ClipStageKit
 import ClipStageStore
 import Foundation
+import GRDB
 
 @MainActor func checkMarks() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -76,18 +77,47 @@ import Foundation
     let old = try reopened.ingest(kind: "text", title: "Before backfill", text: "late hash",
                                   assets: [(plain, Data("late hash".utf8))], fingerprint: "old-fingerprint",
                                   sourceBundle: nil, contentHash: nil, smart: false)
+    let html = try reopened.ingest(kind: "html", title: "Before backfill HTML", text: "late hash",
+                                   assets: [("public.html", Data("<b>late hash</b>".utf8))],
+                                   fingerprint: "legacy-html-fingerprint", sourceBundle: nil, contentHash: nil,
+                                   smart: false)
     try reopened.addMark(for: old.id, limit: 10)
-    _ = try reopened.backfillBatch { $0.contentHash }
-    guard let backfilled = try reopened.activeClips(limit: 10).first(where: { $0.id == old.id }) else {
-        return check(false, "旧标记关联回填后的指纹")
+    check(try reopened.marks().first?.contentHash == nil, "旧标记最初只有指纹")
+    while try reopened.backfillBatch(limit: 1, hash: { $0.contentHash }) {}
+    let siblings = try reopened.activeClips(limit: 10).filter { $0.id == old.id || $0.id == html.id }
+    guard let backfilled = siblings.first(where: { $0.id == old.id }),
+          let backfilledHTML = siblings.first(where: { $0.id == html.id }),
+          let hash = backfilled.contentHash, backfilledHTML.contentHash == hash else {
+        return check(false, "跨格式历史回填为同一哈希")
     }
-    let afterBackfill = try reopened.markedKeys()
-    check(backfilled.contentHash != nil && afterBackfill.contains(backfilled.fingerprint),
-          "先按指纹标记后回填哈希，历史仍显示标记")
-    try reopened.removeMarks(for: [backfilled])
-    check(try reopened.marks().isEmpty, "回填后的历史行可取消旧指纹标记")
-    try reopened.addMark(for: old.id, limit: 10, hash: { $0.contentHash })
-    check(try reopened.marks().first?.contentHash == backfilled.contentHash, "快照保存内容哈希")
+    check(try reopened.marks().first?.contentHash == hash, "历史回填同事务更新旧标记哈希")
+    let mapped = try reopened.markedKeys()
+    check(siblings.allSatisfy { mapped.contains($0.markKey) }, "先标记后回填，纯文本和 HTML 同时映射到标记")
+    check(try reopened.addMark(for: html.id, limit: 10, hash: { $0.contentHash }) == .alreadyMarked
+          && reopened.markCount() == 1, "回填后标记 HTML 不重复写入")
+
+    // Recreate a persisted Build 10 state: clip hashes exist but the mark hash was never filled.
+    let legacyConnection = try DatabaseQueue(path: databaseURL.path)
+    try legacyConnection.write { db in
+        try db.execute(sql: "UPDATE mark SET contentHash = NULL")
+        try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v6-mark-content-hash'")
+    }
+    try legacyConnection.close()
+    let legacyMapped = try reopened.markedKeys()
+    check(siblings.allSatisfy { legacyMapped.contains($0.markKey) }, "构建 10 遗留快照沿历史指纹映射同内容")
+    check(try reopened.addMark(for: html.id, limit: 10, hash: { $0.contentHash }) == .alreadyMarked
+          && reopened.markCount() == 1, "构建 10 遗留快照拦截跨格式重复标记")
+    let upgraded = try Store(databaseURL: databaseURL)
+    check(try upgraded.marks().first?.contentHash == hash, "升级时固化构建 10 遗留快照的哈希")
+    try upgraded.hardDelete(old.id)
+    check(try upgraded.markedKeys().contains(backfilledHTML.markKey), "原历史条目清理后跨格式映射仍有效")
+    try upgraded.removeMarks(for: [backfilledHTML])
+    let afterUnmark = try reopened.markedKeys()
+    check(try reopened.markCount() == 0 && siblings.allSatisfy {
+        !afterUnmark.contains($0.markKey) && !afterUnmark.contains($0.fingerprint)
+    }, "取消 HTML 标记后，纯文本和 HTML 同时取消映射")
+    try reopened.addMark(for: html.id, limit: 10, hash: { $0.contentHash })
+    check(try reopened.marks().first?.contentHash == hash, "快照保存内容哈希")
 
     let unfilled = try reopened.ingest(kind: "text", title: "Compute on mark", text: "unfilled",
                                        assets: [(plain, Data("unfilled".utf8))], fingerprint: "unfilled",

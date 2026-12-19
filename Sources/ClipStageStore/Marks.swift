@@ -29,11 +29,26 @@ extension Store {
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM mark") ?? 0
     }
 
+    // Build 10 could backfill a clip without updating the associated mark.
+    private static let markContentHash = """
+        COALESCE(NULLIF(mark.contentHash, ''),
+                 (SELECT NULLIF(clip.contentHash, '') FROM clip WHERE clip.fingerprint = mark.fingerprint))
+        """
+
+    static func backfillMarkHash(_ db: Database, fingerprint: String, digest: String) throws {
+        guard !digest.isEmpty else { return }
+        // Keep the original unique key, snapshot ID and timestamp.
+        try db.execute(sql: """
+            UPDATE mark SET contentHash = ?
+            WHERE fingerprint = ? AND NULLIF(contentHash, '') IS NULL
+            """, arguments: [digest, fingerprint])
+    }
+
     package func markedKeys() throws -> Set<String> {
         try db.read {
             try Set(String.fetchAll($0, sql: """
                 SELECT dedupKey FROM mark UNION SELECT fingerprint FROM mark
-                UNION SELECT contentHash FROM mark WHERE contentHash IS NOT NULL AND contentHash != ''
+                UNION SELECT \(Self.markContentHash) FROM mark WHERE \(Self.markContentHash) IS NOT NULL
                 """))
         }
     }
@@ -56,6 +71,7 @@ extension Store {
                     clip.contentHash = hash(ClipPayload(kind: clip.kind, text: clip.text, assets: assets))
                     if let digest = clip.contentHash {
                         try db.execute(sql: "UPDATE clip SET contentHash=? WHERE id=?", arguments: [digest, clip.id])
+                        try Self.backfillMarkHash(db, fingerprint: clip.fingerprint, digest: digest)
                     }
                     if try Self.hasMark(db, clip) { return .alreadyMarked }
                 }
@@ -75,7 +91,7 @@ extension Store {
 
     private static func hasMark(_ db: Database, _ row: ClipRow) throws -> Bool {
         try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(SELECT 1 FROM mark WHERE dedupKey IN (?, ?) OR fingerprint = ? OR contentHash = ?)
+            SELECT EXISTS(SELECT 1 FROM mark WHERE dedupKey IN (?, ?) OR fingerprint = ? OR \(markContentHash) = ?)
             """, arguments: [row.markKey, row.fingerprint, row.fingerprint, row.contentHash.flatMap { $0.isEmpty ? nil : $0 }]) == true
     }
 
@@ -120,7 +136,7 @@ extension Store {
     }
 
     package func removeMark(key: String) throws {
-        _ = try removeMarks(matching: "dedupKey = ? OR fingerprint = ? OR contentHash = ?", arguments: [key, key, key])
+        _ = try removeMarks(matching: "dedupKey = ? OR fingerprint = ? OR \(Self.markContentHash) = ?", arguments: [key, key, key])
     }
 
     @discardableResult
@@ -128,14 +144,17 @@ extension Store {
         let keys = Set(rows.flatMap { [$0.markKey, $0.fingerprint] })
         return try removeMarks(matching: """
             dedupKey IN (SELECT value FROM json_each(?1)) OR fingerprint IN (SELECT value FROM json_each(?1))
-            OR contentHash IN (SELECT value FROM json_each(?1))
+            OR \(Self.markContentHash) IN (SELECT value FROM json_each(?1))
             """, arguments: [String(decoding: try JSONEncoder().encode(keys), as: UTF8.self)])
     }
 
     private func removeMarks(matching predicate: String, arguments: StatementArguments) throws -> [RemovedMark] {
         let removed = try db.write { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM mark WHERE \(predicate)", arguments: arguments).map { record in
-                guard let row = Self.decode(record) else { throw CocoaError(.fileReadCorruptFile) }
+            try Row.fetchAll(db, sql: """
+                SELECT mark.*, \(Self.markContentHash) AS effectiveHash FROM mark WHERE \(predicate)
+                """, arguments: arguments).map { record in
+                guard var row = Self.decode(record) else { throw CocoaError(.fileReadCorruptFile) }
+                row.contentHash = record["effectiveHash"]
                 let assets: [(String, Data)] = try Row.fetchAll(
                     db, sql: "SELECT type,data FROM mark_asset WHERE markId = ?", arguments: [row.id]
                 ).map { ($0["type"], $0["data"]) }

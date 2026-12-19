@@ -30,6 +30,7 @@ extension Store {
                 try db.execute(sql: "UPDATE clip SET contentHash=? WHERE id=? AND fingerprint=? AND contentHash IS NULL",
                                arguments: [digest, id, fingerprint])
                 guard db.changesCount == 1 else { return }
+                if let digest { try Self.backfillMarkHash(db, fingerprint: fingerprint, digest: digest) }
                 try db.execute(sql: "INSERT OR REPLACE INTO kv(key,value) VALUES('contentHash.v1',?)", arguments: [id])
             }
         }
