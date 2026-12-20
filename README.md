@@ -14,7 +14,7 @@
 2. 从 Finder 的「应用程序」打开 ClipStage。打开后在菜单栏点 ClipStage 图标，或按 `⌥⌘V` 打开主面板。
 3. 发布包使用 `ClipStage Local Dev` 本地开发证书签名，未通过 Apple 公证。若 macOS 提示无法验证开发者，核对来源和下方 SHA-256 后，可在「系统设置 → 隐私与安全性」找到 ClipStage，选择「仍要打开」并确认。在仍提供该入口的较旧 macOS 上，也可尝试在 Finder 中按住 Control 点按应用，再选择「打开」。从 macOS 15 Sequoia 起，使用「隐私与安全性」步骤。自行构建时采用 ad-hoc 签名的包也可能遇到这类提示。 [Apple 支持](https://support.apple.com/en-us/102445) · [Sequoia 变更说明](https://developer.apple.com/news/?id=saqachfa)
 
-构建 13 的 DMG SHA-256
+构建 17 的 DMG SHA-256
 
 ```text
 fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3

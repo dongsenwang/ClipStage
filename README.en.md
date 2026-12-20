@@ -14,7 +14,7 @@ The [v0.2.8 release (build 17)](https://github.com/dongsenwang/ClipStage/release
 2. Open ClipStage from **Applications** in Finder. Click the ClipStage menu-bar icon or press `⌥⌘V` to open the main panel.
 3. The release is signed with the local development certificate `ClipStage Local Dev` and has not been notarized by Apple. If macOS warns that it cannot verify the developer, verify the download source and SHA-256 below, then find ClipStage in **System Settings → Privacy & Security**, select **Open Anyway**, and confirm. On older macOS versions that offer it, you can Control-click the application in Finder and choose **Open**. On macOS 15 Sequoia and later, use **Privacy & Security**. Ad-hoc signed builds you compile locally can show a similar notice. [Apple Support](https://support.apple.com/en-us/102445) · [Sequoia change notes](https://developer.apple.com/news/?id=saqachfa)
 
-DMG SHA-256 for build 13
+DMG SHA-256 for build 17
 
 ```text
 fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
