@@ -385,6 +385,12 @@ import ClipStageStore
     reload(ifChanged: ifChanged, preserveSelection: false)
   }
 
+  package func refreshMarksFromStage() {
+    // A closed panel must stay empty until toggle() resets its search and scope.
+    guard poller.isPanelOpen else { return }
+    reload(ifChanged: true, preserveSelection: true)
+  }
+
   private func reload(ifChanged: Bool = false, preserveSelection: Bool) {
     do {
       let (active, recordCount) = try store.snapshot(limit: limit)
