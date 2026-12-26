@@ -1,5 +1,6 @@
 // Floating comparison windows deliberately survive Space changes and app deactivation.
 import AppKit
+import ClipStageCore
 import ClipStageKit
 import ClipStageStore
 
@@ -249,10 +250,49 @@ private final class Handle: NSView {
     window.toggleImageMark()
     guard try store.markCount() == initialMarks else { throw CocoaError(.fileReadUnknown) }
     print("PASS stale floating Save to Marks action preserves an existing bookmark")
+    try verifyMarkRefresh(window, panel: panel, initialMarks: initialMarks)
     panel.lanes.selectedSegment = 0
     panel.switchLane()
     panel.close()
     print("PASS Deferred PNG export, independent marking and regenerated thumbnail after history removal")
+  }
+
+  private func verifyMarkRefresh(_ window: StageWindow, panel: MainPanel, initialMarks: Int) throws {
+    panel.close()
+    let text = "floating selection fixture"
+    let clip = try ClipPayload(kind: "text", text: text, assets: [("public.utf8-plain-text", Data(text.utf8))])
+      .save(store, source: nil)
+    try store.addMark(for: clip.id, limit: initialMarks + 1)
+    panel.toggle()
+    guard panel.showingMarks, let selected = panel.current, selected.text == text else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    window.toggleImageMark()
+    let kept = panel.current?.id == selected.id && panel.list.rows.contains(where: { $0.markKey == window.row.markKey })
+    if !kept { print("FAIL floating bookmark moved the single selection") }
+    panel.filters.selectedSegment = HistoryScope.image.rawValue
+    panel.filter()
+    panel.close()
+    window.toggleImageMark()
+    let cleared = panel.rows.isEmpty && panel.list.rows.isEmpty
+    if !cleared { print("FAIL floating bookmark repopulated the closed panel") }
+    panel.toggle()
+    let reset = panel.filters.selectedSegment == HistoryScope.all.rawValue
+      && panel.list.rows.contains(where: { $0.id == selected.id })
+    if !reset { print("FAIL reopened Marks still filtered despite All scope") }
+    guard kept, cleared, reset else { throw CocoaError(.fileReadUnknown) }
+    print("PASS floating bookmark keeps selection, leaves closed panel empty and reopens with all marks")
+    window.toggleImageMark()
+    guard let index = panel.list.rows.firstIndex(where: { $0.markKey == window.row.markKey }) else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    panel.list.select(index)
+    window.toggleImageMark()
+    guard panel.current == nil, panel.list.rows.contains(where: { $0.id == selected.id }) else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    print("PASS removing the selected mark from its stage does not target a different row")
+    try store.removeMark(key: selected.markKey)
   }
 
   package func closeAll() { for stage in windows { stage.close() } }

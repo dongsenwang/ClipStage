@@ -189,7 +189,7 @@ import ScreenCaptureKit
         let manager = Stages(store: store, defaults: defaults)
         manager.board = board
         manager.selectPartner = { [weak self] row in self?.panel.compareFromStage(row) }
-        manager.marksChanged = { [weak self] in self?.history?.reload(ifChanged: true) }
+        manager.marksChanged = { [weak self] in self?.history?.refreshMarksFromStage() }
         stageManager = manager
         return manager
     }
