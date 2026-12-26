@@ -8,16 +8,16 @@ Left-click the menu-bar icon to open the main panel; right-click for quick actio
 
 ## Download and Install
 
-The [v0.2.9 release (build 18)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.9) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.9/ClipStage-0.2.9-build18-arm64.dmg) for macOS 14 or later.
+The [v0.2.10 release (build 19)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.10) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.10/ClipStage-0.2.10-build19-arm64.dmg) for macOS 14 or later.
 
 1. Open the downloaded DMG and drag `ClipStage.app` onto the **Applications** shortcut. When upgrading, quit the running copy from the menu bar first.
 2. Open ClipStage from **Applications** in Finder. Click the ClipStage menu-bar icon or press `⌥⌘V` to open the main panel.
 3. The release is signed with the local development certificate `ClipStage Local Dev` and has not been notarized by Apple. If macOS warns that it cannot verify the developer, verify the download source and SHA-256 below, then find ClipStage in **System Settings → Privacy & Security**, select **Open Anyway**, and confirm. On older macOS versions that offer it, you can Control-click the application in Finder and choose **Open**. On macOS 15 Sequoia and later, use **Privacy & Security**. Ad-hoc signed builds you compile locally can show a similar notice. [Apple Support](https://support.apple.com/en-us/102445) · [Sequoia change notes](https://developer.apple.com/news/?id=saqachfa)
 
-DMG SHA-256 for build 18
+DMG SHA-256 for build 19
 
 ```text
-7612c41ab577f78dbdaf996845f67152e67d7d82c1c7a00007849de47035bb0a
+6d4f72fda40d8598d2c44d151685675f40e8483e13267e7616efdded2bca72dd
 ```
 
 ## Screenshots
@@ -30,11 +30,15 @@ DMG SHA-256 for build 18
 
 ## Core Features
 
-### Fixes in 0.2.9
+### Fixes in 0.2.10
 
-- When you **restore a bookmark** with `⌘Z`, ClipStage uses content hashes computed since removal to avoid bookmarking the same text twice across plain text and HTML. If an asset or entry exceeds the current size limit, the whole batch rolls back. Adjust the limits and try again.
-- **JSON formatting** preserves large exponents such as `1e500` exactly as written. Before copying or saving, ClipStage checks the formatted UTF-8 size and stops with a message if it exceeds 50 MiB.
-- **Bookmarking an image** from History or a floating window rebuilds missing or damaged thumbnails from the original image. Export checks the PNG format and end marker. If the PNG is unusable, only a TIFF from the same clipboard item can replace it.
+- In **Records**, an old selection can no longer delete or restore an item you have copied again or moved back to Records. If the list changes while you confirm Clear Records, ClipStage refreshes the list and asks you to select again.
+- **Ignore rules** check each item’s text and the combined text joined by newlines. Any match skips the whole copy. Blank text no longer causes an image in the same item to be dropped.
+- In **thumbnail mode**, browsing Marks leaves the clipboard unchanged. Browsing History still updates it. Press `↩` to keep formatting or `⇧↩` to paste plain text.
+- Changing an image bookmark in a **floating window** preserves the current selection if it still exists. Reopening the panel with All selected shows the full list. If any file in a group has moved or been deleted, the floating window warns you and leaves the clipboard unchanged.
+- **Smart deduplication** now requires an exact match for HTML with ambiguous entities or whitespace, multipage TIFFs, and items whose PNG and TIFF have different pixels. This prevents one item from overwriting another.
+
+On the first launch after upgrading, ClipStage checks existing HTML and items containing both TIFF and PNG in History and Marks. This may take longer if you have many such images. The upgrade cannot recover content already overwritten by earlier versions.
 
 ### Smart Actions and Screenshot Saving
 
@@ -47,7 +51,7 @@ Select text in a text, plain-text file (including JavaScript and TypeScript sour
 ### Clipboard History with Smart Deduplication
 - **Multi-type support**: plain text, RTF, HTML, PNG/TIFF images, and local file URLs. Links show host and last path segment offline; color values (`#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`, `rgba()`) render as swatches.
 - **Cross-app deduplication**: exact SHA-256 fingerprint dedup plus optional normalized-content hash dedup, merging duplicates while preserving pins and copy counts.
-- **Active zone + record layer + storage guards**: 20 active history items by default (pinned items don't count); overflow or deletions move to a record layer (kept 3 days by default, restorable with `⌘Z`). Hard caps for single assets, single items, and the database.
+- By default, **History** keeps 20 items plus any pinned items. Overflow and manually removed items move to Records for up to three days by default. Use Restore in Records, or press `⌘Z` in History to undo the most recent manual removal that still applies. Size limits can be set for individual assets, items, and the database.
 - **Multi-select and export**: `⌘`/`⌃` multi-select, `⇧` range select, rubber-band selection, invert, and drag-out export. Same-type text and files support batch copy, paste, and drag. Two paste trigger modes: confirm button (default) or double-click.
 
 ### Independent Bookmark Column (Favorite Snapshots)
@@ -132,6 +136,7 @@ Run `.build/release/ClipStage --self-test --render` for isolated rendering. It u
 
 - **100% local storage**: clipboard history, bookmarks, and thumbnails live in `~/Library/Application Support/ClipStage/` (directory `0700`, thumbnails and temp exports `0600`). No network upload, no cloud sync.
 - **Plaintext and ignore rules**: the local database is plaintext — ClipStage is not a password manager. By default it skips system privacy/transient markers (`ConcealedType`, `TransientType`, `AutoGeneratedType`) and common password managers (1Password, Bitwarden, KeePassXC, Apple Passwords, LastPass), with custom ignore apps and plain-text regex supported. Already-saved bookmarks are not retroactively purged when ignore rules change.
+- For **mixed formats**, ClipStage checks each item’s plain text first. If it is missing or blank, ClipStage uses text from RTF or the raw UTF-8 HTML, depending on which formats are enabled. Filtering does not render HTML.
 - **System permissions**:
   - **Accessibility**: only used by the non-sandboxed build for auto paste-back and smart auto-scroll; without it, copy and manual `⌘V` still work.
   - **Screen Recording**: only when you actively start a screenshot or scrolling capture.

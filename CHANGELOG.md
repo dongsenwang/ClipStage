@@ -2,6 +2,17 @@
 
 All notable changes to ClipStage will be documented in this file.
 
+## [0.2.10] - 2026-12-26
+
+Build 19.
+
+- Prevent stale selections in Records from deleting or restoring newer copies. Undo only restores items from the original removal. If storage cleanup fails after a successful clear, the list refreshes and the message distinguishes the two outcomes.
+- Apply ignore patterns to individual clipboard items and to their combined text. Check rich-text fallbacks per item and keep images paired with blank text.
+- Keep the clipboard unchanged while browsing Marks in thumbnail mode. Shift-Return pastes plain text in both History and Marks.
+- Preserve the current selection when a floating window changes a bookmark. Clear stale filters on reopen and leave a closed panel empty.
+- Check the entire file group before copying from a floating window or viewer. A missing file leaves the clipboard intact.
+- Require exact matches for ambiguous HTML, multipage TIFFs and inconsistent image representations. The database upgrade checks existing history and bookmarks without replacing original assets. The first launch may take longer for libraries with many TIFF and PNG pairs.
+
 ## [0.2.9] - 2026-12-26
 
 Build 18.
