@@ -51,11 +51,8 @@ public enum ClipClassifier {
 
         for item in items {
             var types = item.types
-            if types.contains("public.utf8-plain-text"),
-               let text = item.plainText,
-               text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               !types.contains("public.rtf"), !types.contains("public.html") {
-                continue                          // 纯空白文本
+            if let text = item.plainText, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                types.remove("public.utf8-plain-text")  // 不丢弃同项的图片或富文本
             }
             types = types.filter { t in
                 !ignoredTypes.contains(t) && !isNoise(t)
@@ -70,19 +67,27 @@ public enum ClipClassifier {
 
         guard hasPersistable, !merged.isEmpty else { return .ignore(reason: "no-enabled-type") }
 
-        let strings = items.compactMap(\.plainText)
-        guard !strings.isEmpty else { return .accept(types: merged) }
-        let text = strings.joined(separator: "\n")
-        for (index, pattern) in ignoreRegexps.enumerated() {
+        if !ignoreRegexps.isEmpty, matchesIgnoreRule(items.compactMap(\.plainText), patterns: ignoreRegexps) {
+            return .ignore(reason: "regexp")
+        }
+        return .accept(types: merged)
+    }
+
+    // 同时支持单项的首尾锚点和跨项匹配，任一命中即拒收整次复制。
+    package static func matchesIgnoreRule(_ strings: [String], patterns: [String]) -> Bool {
+        guard !strings.isEmpty, !patterns.isEmpty else { return false }
+        let joined = strings.count > 1 ? strings.joined(separator: "\n") : nil
+        for (index, pattern) in patterns.enumerated() {
             guard let re = try? NSRegularExpression(pattern: pattern) else {
                 NSLog("ClipStage: invalid plain-text ignore regex at rule %d", index + 1)
                 continue
             }
-            if re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
-                return .ignore(reason: "regexp")
+            func matches(_ value: String) -> Bool {
+                re.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
             }
+            if strings.contains(where: matches) || joined.map(matches) == true { return true }
         }
-        return .accept(types: merged)
+        return false
     }
 
     public static func isNoise(_ type: String) -> Bool {

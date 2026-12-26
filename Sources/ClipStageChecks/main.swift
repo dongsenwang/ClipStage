@@ -90,6 +90,19 @@ do {
 let plain = "public.utf8-plain-text"
 check(ClipClassifier.classify([.init(types: [plain], plainText: "test")], enabled: [plain], ignoreRegexps: ["[", "^test$"]) == .ignore(reason: "regexp"), "非法正则不阻断后续规则")
 check(ClipClassifier.classify([.init(types: ["public.png"])], enabled: ["public.png"], ignoreRegexps: [".*"]) == .accept(types: ["public.png"]), "无文本时不匹配正则")
+do {
+    let mixed = ClipClassifier.ItemShape(types: [plain, "public.png"], plainText: " \n\t")
+    check(ClipClassifier.classify([mixed], enabled: enabled) == .accept(types: ["public.png"]),
+          "同项空白文本只剔除文本格式，保留图片")
+    check(ClipClassifier.classify([.init(types: [plain, "public.rtf"], plainText: " \n")], enabled: [plain])
+          == .ignore(reason: "no-enabled-type"), "未启用的 RTF 不能让空白文本通过")
+    let pairs: [ClipClassifier.ItemShape] = [.init(types: [plain], plainText: "public"),
+                                            .init(types: [plain], plainText: "secret")]
+    check(ClipClassifier.classify(pairs, enabled: [plain], ignoreRegexps: ["[", "^secret$"]) == .ignore(reason: "regexp"),
+          "非法规则之后的完整匹配仍能拒绝末项")
+    check(ClipClassifier.classify(pairs, enabled: [plain], ignoreRegexps: ["^public\\nsecret$"]) == .ignore(reason: "regexp"),
+          "保留跨项换行拼接的忽略规则")
+}
 
 func checkDatabase() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
