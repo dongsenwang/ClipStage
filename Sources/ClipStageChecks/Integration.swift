@@ -328,6 +328,78 @@ import ClipStageStore
   check(results.count == beforeLarge, "大文本异步返回")
   try await waitForCopy(beforeLarge)
   check(results.last?.text == large, "后台大文本内容完整")
+  do {
+    let enabled = poller.enabled, patterns = poller.patterns, readData = poller.readData
+    defer {
+      poller.enabled = enabled
+      poller.patterns = patterns
+      poller.readData = readData
+    }
+    poller.patterns = ["^secret$"]
+    func converted(_ objects: [NSPasteboardItem], line: Int = #line) async -> [ClipPayload] {
+      let before = results.count
+      publish(objects)
+      guard let conversion = poller.conversion else {
+        check(false, "第 \(line) 行预期启动后台转换")
+        return []
+      }
+      await conversion.value
+      return Array(results.dropFirst(before))
+    }
+    let before = results.count
+    publish([item("secret"), item("public")])
+    publish([item("public"), item("secret")])
+    check(results.count == before, "忽略正则命中首项或末项均整板拒收")
+    let sensitive = item("secret")
+    sensitive.setString(#"{\rtf1\ansi secret}"#, forType: .rtf)
+    var readRich = false
+    poller.readData = { object, type in
+      if type == .rtf { readRich = true }
+      return readData(object, type)
+    }
+    publish([item("public"), sensitive])
+    check(!readRich && poller.conversion == nil && results.count == before, "预检命中末项不读取富文本")
+    poller.readData = readData
+    check(await converted([item(large), item("secret")]).isEmpty, "异步大文本末项命中时整板拒收")
+    poller.enabled = ["public.utf8-plain-text"]
+    let blank = item(" \n\t")
+    blank.setString(#"{\rtf1\ansi disabled}"#, forType: .rtf)
+    let beforeBlank = results.count
+    publish([blank])
+    check(results.count == beforeBlank, "轻量采集忽略附有禁用 RTF 的空白文本")
+    poller.enabled = enabled
+    let pictureWithBlank = itemWithPNG(imageBytes)
+    pictureWithBlank.setString(" \n\t", forType: .string)
+    let images = await converted([pictureWithBlank])
+    check(images.count == 1 && images.first?.fingerprint == picture.fingerprint,
+          "同项空白文本不丢图，也不写入空白资产")
+    for (plain, modes) in [(" \n", enabled), ("disabled", ["public.rtf"])] {
+      poller.enabled = modes
+      let rich = item(plain)
+      rich.setString(#"{\rtf1\ansi safe}"#, forType: .rtf)
+      let clips = await converted([rich])
+      check(clips.count == 1 && clips.first?.text == "safe" && clips.first?.assets.map(\.0) == ["public.rtf"],
+            "空白或禁用的纯文本不覆盖 RTF，也不写入资产")
+    }
+    poller.enabled = enabled
+
+    // Some providers supply only rich data. Suppress any system-synthesized plain text.
+    poller.readData = { object, type in
+      if type == .string && (object.types.contains(.rtf) || object.types.contains(.html)) { return nil }
+      return object.data(forType: type)
+    }
+    check(await converted([item("public"), item(#"{\rtf1\ansi secret}"#, .rtf)]).isEmpty,
+          "有纯文本的前项不遮蔽末项 RTF 回退文本")
+    check(await converted([item("<p>safe</p>", .html), item("secret", .html)]).isEmpty,
+          "逐项检查 HTML 的 UTF-8 回退文本")
+    poller.patterns = ["^public\\nsecret$"]
+    check(await converted([item("public"), item(#"{\rtf1\ansi secret}"#, .rtf)]).isEmpty,
+          "忽略正则能跨纯文本与富文本回退项匹配")
+    let clips = await converted([item("public"), item(#"{\rtf1\ansi safe}"#, .rtf), item("<p>html</p>", .html)])
+    check(clips.count == 1 && clips.first?.text == "public\nsafe\n<p>html</p>"
+      && clips.first?.assets.map(\.0) == ["public.utf8-plain-text", "1:public.rtf", "2:public.html"],
+      "未命中规则的混合文本顺序完整，只回调一次")
+  }
   let beforeStale = results.count
   publish([itemWithPNG(imageBytes)])
   publish([item(#"{\rtf1\ansi stale}"#, .rtf)])

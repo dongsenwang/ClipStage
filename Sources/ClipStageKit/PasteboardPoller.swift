@@ -49,7 +49,7 @@ extension ClipStageCore.ClipPayload {
     package var readData: (NSPasteboardItem, NSPasteboard.PasteboardType) -> Data? = { $0.data(forType: $1) }
     package private(set) var accessDenied = false
     package var polling: Bool { timer?.isValid == true }
-    private var conversion: Task<Void, Never>?
+    package private(set) var conversion: Task<Void, Never>?
     package init(_ board: NSPasteboard = .general, defaults: UserDefaults, denied: (() -> Bool)? = nil) {
         self.denied = denied ?? {
             if #available(macOS 15.4, *) { return board.accessBehavior == .alwaysDeny }
@@ -200,6 +200,15 @@ extension ClipStageCore.ClipPayload {
         var file: Data?
         var plain: Data?
         var rich = [(String, Data)]()
+
+        // Each item can omit plain text independently. Never render HTML during capture.
+        var fallbackText: String? {
+            if let rtf = rich.first(where: { $0.0 == "public.rtf" })?.1,
+               let value = NSAttributedString(rtf: rtf, documentAttributes: nil)?.string {
+                return value
+            }
+            return rich.first(where: { $0.0 == "public.html" }).flatMap { String(data: $0.1, encoding: .utf8) }
+        }
     }
 
     private nonisolated static func parse(_ items: [Snapshot], enabled: Set<String>, patterns: [String],
@@ -222,13 +231,19 @@ extension ClipStageCore.ClipPayload {
         }
         if !paths.isEmpty { return .init(kind: "files", text: paths.joined(separator: "\n"), assets: assets) }
         var texts = [String]()
+        var usedFallback = false
         var rich = [String: (String, Data)]()
         for (i, item) in items.enumerated() {
-            guard case .accept = ClipClassifier.classify([shapes[i]], enabled: enabled) else { continue }
+            guard !Task.isCancelled else { return nil }
+            guard case .accept(let types) = ClipClassifier.classify([shapes[i]], enabled: enabled) else { continue }
             let prefix = i == 0 ? "" : "\(i):"
-            if enabled.contains("public.utf8-plain-text"), let data = item.plain, let value = shapes[i].plainText {
+            if enabled.contains("public.utf8-plain-text"), types.contains("public.utf8-plain-text"),
+               let data = item.plain, let value = shapes[i].plainText {
                 texts.append(value)
                 assets.append((prefix + "public.utf8-plain-text", data))
+            } else if let value = item.fallbackText, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                texts.append(value)
+                usedFallback = true
             }
             for (type, bytes) in item.rich {
                 if rich[type] == nil { rich[type] = (prefix, bytes) }
@@ -236,6 +251,8 @@ extension ClipStageCore.ClipPayload {
             }
         }
         guard !assets.isEmpty, !Task.isCancelled else { return nil }
+        if usedFallback || texts.count != items.count,
+           ClipClassifier.matchesIgnoreRule(texts, patterns: patterns) { return nil }
         if let (prefix, bytes) = rich["public.png"] ?? rich["public.tiff"] {
             guard let decoder = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
             if rich["public.png"] == nil {
@@ -250,17 +267,7 @@ extension ClipStageCore.ClipPayload {
             return .init(kind: "image", text: "PNG  ·  \(width) × \(height)", assets: assets)
         }
         let kind = rich["public.rtf"] != nil ? "rtf" : rich["public.html"] != nil ? "html" : "text"
-        var text = texts.isEmpty ? nil : texts.joined(separator: "\n")
-        if text == nil {
-            if let raw = rich["public.rtf"]?.1 {
-                text = NSAttributedString(rtf: raw, documentAttributes: nil)?.string
-            } else if let raw = rich["public.html"]?.1 {
-                text = String(data: raw, encoding: .utf8)
-            }
-            guard let text, case .accept = ClipClassifier.classify(
-                [.init(types: ["public.utf8-plain-text"], plainText: text)],
-                enabled: ["public.utf8-plain-text"], ignoreRegexps: patterns) else { return nil }
-        }
-        return .init(kind: kind, text: text, assets: assets)
+        guard !texts.isEmpty else { return nil }
+        return .init(kind: kind, text: texts.joined(separator: "\n"), assets: assets)
     }
 }
