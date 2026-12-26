@@ -492,7 +492,7 @@ import ClipStageStore
           }
         }
         if (modifiers.isEmpty || modifiers == .shift) && [36, 76].contains(event.keyCode) {
-          if !event.isARepeat { mini.pasteButton.run() }
+          if !event.isARepeat { pasteMiniSelection(plain: modifiers == .shift) }
           return
         }
       }
@@ -793,6 +793,12 @@ import ClipStageStore
     } catch { report(error) }
   }
   @objc package func paste() { pasteSelection(plain: false) }
+
+  func pasteMiniSelection(plain: Bool = false) {
+    guard current != nil else { return }
+    list.select(list.table.selectedRow)
+    pasteSelection(plain: plain)
+  }
 
   private func pasteSelection(plain: Bool) {
     let rows = selectedHistory

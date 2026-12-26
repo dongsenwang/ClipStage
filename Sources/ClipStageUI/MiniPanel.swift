@@ -13,11 +13,7 @@ import ClipStageKit
   lazy var above = tool("macwindow.on.rectangle", "主面板置顶") { [weak self] in
     self?.panel.toggleAbove()
   }
-  lazy var pasteButton = Button("粘贴 ↩") { [weak self] in
-    guard let self, panel.current != nil else { return }
-    panel.list.select(panel.list.table.selectedRow)
-    panel.paste()
-  }
+  lazy var pasteButton = Button("粘贴 ↩") { [weak self] in self?.panel.pasteMiniSelection() }
   lazy var previous = tool("chevron.left", "上一条") { [weak self] in self?.step(-1) }
   lazy var next = tool("chevron.right", "下一条") { [weak self] in self?.step(1) }
   init(_ panel: MainPanel) {
@@ -87,14 +83,14 @@ import ClipStageKit
     let index = panel.list.table.selectedRow + delta
     guard panel.list.rows.indices.contains(index) else { return }
     panel.list.select(index)
-    if !panel.showingMarks { syncClipboard() }
+    syncClipboard()
   }
 
   func syncClipboard() {
-    guard let row = panel.current else { return }
+    guard !panel.showingMarks, let row = panel.current else { return }
     do {
       let assets = try panel.store.assets(for: row.id)
-      guard PasteboardWriter.write(assets, to: panel.poller.board, markSource: !panel.showingMarks) else {
+      guard PasteboardWriter.write(assets, to: panel.poller.board) else {
         throw CocoaError(.fileWriteUnknown)
       }
       panel.toast.show(L("当前条目已复制"), near: panel)
