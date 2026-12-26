@@ -1,5 +1,6 @@
 import AppKit
 import ClipStageCore
+import ClipStageStore
 import ImageIO
 
 extension ClipPayload {
@@ -9,7 +10,6 @@ extension ClipPayload {
     func normalizedContent() -> (hash: String?, image: CGImage?) {
         guard !Task.isCancelled, !assets.isEmpty, Set(assets.map(\.0)).count == assets.count else { return (nil, nil) }
         var parts = [(String, Data)]()
-        var image: CGImage?
         switch kind {
         case "text", "html", "rtf":
             // Multiple pasteboard items must not collapse into one joined string.
@@ -28,7 +28,7 @@ extension ClipPayload {
                     }
                     guard !linked else { return (nil, nil) }
                     value = rich.string
-                case "public.html": value = Self.inlineHTML(bytes)
+                case "public.html": value = ContentEligibility.inlineHTML(bytes)
                 default: return (nil, nil)
                 }
                 guard let plain = value?.precomposedStringWithCanonicalMapping.replacingOccurrences(of: "\r\n", with: "\n")
@@ -51,40 +51,19 @@ extension ClipPayload {
             }
             guard Set(parts.map(\.0)).count == parts.count else { return (nil, nil) }
         case "image":
-            guard assets.allSatisfy({ ["public.png","public.tiff"].contains($0.0) }),
-                  let data = (assets.first { $0.0 == "public.png" } ?? assets.first)?.1,
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  CGImageSourceGetCount(source) == 1,
-                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let w = props[kCGImagePropertyPixelWidth] as? Int,
-                  let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0,
-                  w <= 16_777_216 / h, (props[kCGImagePropertyOrientation] as? Int ?? 1) == 1,
-                  let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil), decoded.bitsPerComponent <= 8, !Task.isCancelled,
-                  let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                     bytesPerRow: w*4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { return (nil, nil) }
-            ctx.setBlendMode(.copy)
-            ctx.draw(decoded, in: CGRect(x: 0, y: 0, width: w, height: h))
-            guard let pixels = ctx.data, !Task.isCancelled else { return (nil, nil) }
-            image = decoded
-            parts = [("rgba.v1.\(w)x\(h)", Data(bytes: pixels, count: w*h*4))]
+            var hash: String?
+            var image: CGImage?
+            for (type, bytes) in assets {
+                guard type == "public.png" || type == "public.tiff",
+                      let normalized = ContentEligibility.imageDigest(bytes), hash == nil || hash == normalized.hash
+                else { return (nil, nil) }
+                hash = normalized.hash
+                if type == "public.png" || assets.count == 1 { image = normalized.image }
+            }
+            return (hash, image)
         default: return (nil, nil)
         }
         let hash = try? Fingerprint.digest(assets: parts) { try Task.checkCancellation() }
-        return (hash, image)
-    }
-
-    // Only inert formatting. Never load a document, external styles or remote resources.
-    private static func inlineHTML(_ data: Data) -> String? {
-        guard var s = String(data: data, encoding: .utf8) else { return nil }
-        s = s.replacingOccurrences(of: "(?i)<br\\s*/?>", with: "\n", options: .regularExpression)
-        s = s.replacingOccurrences(of: "(?i)</?(html|body|b|i|u|strong|em|span|font|pre|code)>",
-                                   with: "", options: .regularExpression)
-        s = s.replacingOccurrences(of: "(?i)</(p|div)>", with: "\n", options: .regularExpression)
-        s = s.replacingOccurrences(of: "(?i)<(p|div)>", with: "", options: .regularExpression)
-        guard !s.contains("<"), !s.contains(">") else { return nil }
-        return s.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&amp;", with: "&")
+        return (hash, nil)
     }
 }

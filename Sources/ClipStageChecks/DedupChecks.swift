@@ -153,4 +153,5 @@ import GRDB
     let files = payload("files", [("public.file-url", Data("file:///tmp/A%20B".utf8))])
     let local = payload("files", [("public.file-url", Data("file://localhost/tmp/A%20B".utf8))])
     check(files.contentHash != nil && files.contentHash == local.contentHash, "本地文件 URL 按路径归一")
+    try checkDedupBoundaries(in: dir)
 }
