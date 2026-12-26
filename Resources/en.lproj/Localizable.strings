@@ -280,6 +280,7 @@
 "转为小写" = "Lowercase";
 "另存为 PNG…" = "Save as PNG…";
 "请输入有效的 JSON 对象或数组" = "Enter a valid JSON object or array";
+"格式化结果超过 50 MiB，请缩小 JSON 后重试" = "Formatted JSON exceeds 50 MiB. Try a smaller input.";
 "智能动作结果" = "Smart Action Result";
 "已存为新条目" = "Saved as a new history item";
 "保存进标记列" = "Save to Marks";
