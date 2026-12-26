@@ -10,7 +10,7 @@ extension Store {
     }
 
     package struct RemovedMark {
-        fileprivate let row: ClipRow
+        fileprivate var row: ClipRow
         fileprivate let key: String
         fileprivate let markedAt: Double
         fileprivate let assets: [(String, Data)]
@@ -221,7 +221,16 @@ extension Store {
         var inserted = [String]()
         do {
             try db.write { db in
-                for snapshot in removed where try !Self.hasMark(db, snapshot.row) {
+                for var snapshot in removed {
+                    // Backfill may have finished while this mark was off the table.
+                    // Resolve the hash before deduplication and persist it with the snapshot.
+                    if snapshot.row.contentHash?.isEmpty != false {
+                        snapshot.row.contentHash = try String.fetchOne(db,
+                            sql: "SELECT NULLIF(contentHash, '') FROM clip WHERE fingerprint = ?",
+                            arguments: [snapshot.row.fingerprint])
+                    }
+                    guard try !Self.hasMark(db, snapshot.row) else { continue }
+                    try validateSize(snapshot.assets)
                     inserted.append(snapshot.row.id)
                     try insertMark(db, id: snapshot.row.id, snapshot: snapshot)
                 }

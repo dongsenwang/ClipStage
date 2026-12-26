@@ -11,6 +11,7 @@ import GRDB
                                             attributes: [.posixPermissions: 0o700])
     defer { try? FileManager.default.removeItem(at: folder) }
     let databaseURL = folder.appendingPathComponent("marks.sqlite")
+    try checkMarkUndo(in: folder)
     let store = try Store(databaseURL: databaseURL)
     let plain = NSPasteboard.PasteboardType.string.rawValue
     let bytes = Data("marked fixture".utf8)
@@ -179,4 +180,55 @@ import GRDB
               "悬浮标记重建 512 像素缩略图并以 0600 保存")
     } else { check(false, "悬浮标记和重建的缩略图可读取") }
 
+}
+
+@MainActor private func checkMarkUndo(in folder: URL) throws {
+    let url = folder.appendingPathComponent("undo.sqlite")
+    let store = try Store(databaseURL: url)
+    let plain = ("public.utf8-plain-text", Data("undo".utf8))
+    let html = ("public.html", Data("<b>undo</b>".utf8))
+    let legacy = try store.ingest(kind: "text", title: "Undo", text: "undo", assets: [plain],
+                                  fingerprint: "legacy-undo", sourceBundle: nil, contentHash: nil, smart: false)
+    try store.addMark(for: legacy.id, limit: 10)
+    let removed = try store.removeMarks(for: [legacy])
+    // A background backfill can run while the snapshot is on the undo stack.
+    while try store.backfillBatch(hash: { $0.contentHash }) {}
+    let sibling = try ClipPayload(kind: "html", text: "undo", assets: [html]).save(store, source: nil, smart: false)
+    try store.addMark(for: sibling.id, limit: 10)
+    let replacement = try store.marks()
+    try store.restoreMarks(removed)
+    check(try store.marks() == replacement, "撤销前已标记同内容 HTML，不重复恢复旧快照")
+    try store.removeMarks(for: [sibling])
+    try store.restoreMarks(removed)
+    try store.hardDelete(legacy.id)
+    let reopened = try Store(databaseURL: url)
+    check(try reopened.markedKeys().contains(sibling.markKey) && reopened.markCount() == 1,
+          "撤销固化取消期间回填的哈希，原历史删除重开后保留跨格式映射")
+
+    let richText = ("public.utf8-plain-text", Data("rich".utf8))
+    let markup = ("public.html", Data("<b>rich</b>".utf8))
+    let rich = try store.ingest(kind: "html", title: "Rich", text: "rich", assets: [richText, markup],
+                                fingerprint: "rich-undo", sourceBundle: nil, contentHash: nil, smart: false)
+    try store.addMark(for: rich.id, limit: 10)
+    let before = try store.marks()
+    let batch = try store.removeMarks(ids: before.map(\.id))
+    store.limits.assetBytes = markup.1.count - 1
+    do {
+        try store.restoreMarks(batch)
+        check(false, "撤销遵守调低的单资产上限")
+    } catch StorageRejection.asset {
+        check(try store.markCount() == 0, "撤销遵守调低的单资产上限，整批回滚")
+    }
+    store.limits.assetBytes = markup.1.count
+    store.limits.entryBytes = richText.1.count + markup.1.count - 1
+    do {
+        try store.restoreMarks(batch)
+        check(false, "撤销遵守多资产总大小上限")
+    } catch StorageRejection.entry {
+        check(try store.markCount() == 0, "撤销遵守多资产总大小上限，整批回滚")
+    }
+    store.limits.entryBytes += 1
+    try store.restoreMarks(batch)
+    check(try store.marks() == before && store.markCount() == 2,
+          "单资产及条目恰好达到上限，原批次可重试并恢复")
 }
