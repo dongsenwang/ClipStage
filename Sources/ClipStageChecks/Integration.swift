@@ -406,17 +406,17 @@ import ClipStageStore
   check(try store.activeClips(limit: 100).count == 6, "普通维护不召回记录")
   try store.applyRetention(activeCount: 20, refill: true)
   check(try store.activeClips(limit: 100) == rows, "扩容按复制时间召回且置顶不占名额")
-  try store.demoteToRecord([pin.id, rows[1].id])
+  let batch = try store.demoteToRecord([pin.id, rows[1].id, rows[1].id, "missing"])
   let moved = try store.recordClips().filter { $0.id == pin.id || $0.id == rows[1].id }
   check(moved.count == 2 && moved.allSatisfy { !$0.pinned && $0.deletedAt != nil }
     && moved.first?.deletedAt == moved.last?.deletedAt, "批量移入记录并取消置顶")
-  let restored = try store.restoreFromRecord([pin.id, rows[1].id, rows[1].id, "missing"], pinned: [pin.id])
+  let restored = try store.restoreFromRecord(batch)
   let afterRestore = try store.activeClips(limit: 100)
-  check(restored == [pin.id, rows[1].id]
+  check(batch.count == 2 && restored == [pin.id, rows[1].id]
     && afterRestore.first?.id == pin.id && afterRestore.first?.pinned == true
     && afterRestore.contains { $0.id == rows[1].id && $0.deletedAt == nil && $0.copyCount == rows[1].copyCount },
     "批量撤销恢复活动状态、原置顶与复制计数，跳过重复和不存在的 ID")
-  check(try store.restoreFromRecord(restored).isEmpty && store.activeClips(limit: 100) == afterRestore,
+  check(try store.restoreFromRecord(batch).isEmpty && store.activeClips(limit: 100) == afterRestore,
     "重复撤销不修改已活动的条目")
   try store.demoteToRecord(restored)
   let revived = try add(501)

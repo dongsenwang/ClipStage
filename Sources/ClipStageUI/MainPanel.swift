@@ -105,7 +105,7 @@ import ClipStageStore
     workspace.update()
   }
 
-  private var removedBatches = [(ids: [String], pinned: Set<String>)]()
+  private var removedBatches = [[Store.Removal]]()
   var staysAbove = false
   var regularSize = NSSize.zero
   var regularMinimum = NSSize.zero
@@ -745,8 +745,9 @@ import ClipStageStore
     if showingMarks { unmark(selected); return }
     let ids = selected.map(\.id)
     do {
-      try store.demoteToRecord(ids)
-      removedBatches.append((ids, Set(selected.filter(\.pinned).map(\.id))))
+      let moved = try store.demoteToRecord(ids)
+      guard !moved.isEmpty else { reload(); return }
+      removedBatches.append(moved)
       if removedBatches.count > 20 { removedBatches.removeFirst() }
       maintain()
       reload()
@@ -757,7 +758,7 @@ import ClipStageStore
   private func undoRemoval() {
     do {
       while let batch = removedBatches.last {
-        let restored = try store.restoreFromRecord(batch.ids, pinned: batch.pinned)
+        let restored = try store.restoreFromRecord(batch)
         removedBatches.removeLast()
         guard !restored.isEmpty else { continue }
         maintain()

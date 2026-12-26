@@ -254,40 +254,78 @@ package final class Store {
         try demoteToRecord([clipId])
     }
 
-    package func demoteToRecord(_ ids: [String]) throws {
-        guard !ids.isEmpty else { return }
-        let now = Date().timeIntervalSince1970
-        try db.write { db in
+    // A clip ID survives re-copying, smart replacement and subsequent removals.
+    // Keep only the identity of this removal in the undo stack, never the payload.
+    package struct Removal {
+        fileprivate let id: String
+        fileprivate let deletedAt: Double
+        fileprivate let copyCount: Int
+        fileprivate let fingerprint: String
+        fileprivate let pinned: Bool
+    }
+
+    @discardableResult
+    package func demoteToRecord(_ ids: [String]) throws -> [Removal] {
+        guard !ids.isEmpty else { return [] }
+        return try db.write { db in
+            let now = Date().timeIntervalSince1970
+            let lookup = try db.makeStatement(sql: """
+                SELECT pinned, copyCount, fingerprint FROM clip WHERE id = ? AND deletedAt IS NULL
+                """)
             let update = try db.makeStatement(sql: "UPDATE clip SET deletedAt = ?, pinned = 0 WHERE id = ? AND deletedAt IS NULL")
-            for id in ids { try update.execute(arguments: [now, id]) }
+            var moved = [Removal]()
+            for id in ids {
+                guard let row = try Row.fetchOne(lookup, arguments: [id]) else { continue }
+                let removal = Removal(id: id, deletedAt: now, copyCount: row["copyCount"],
+                                      fingerprint: row["fingerprint"], pinned: row["pinned"])
+                try update.execute(arguments: [now, id])
+                if db.changesCount == 1 { moved.append(removal) }
+            }
+            return moved
         }
     }
 
-    /// Restore only existing records. Repeated or stale IDs leave active history untouched.
+    private static let sameRecord = "id = ? AND deletedAt = ? AND pinned = 0 AND copyCount = ? AND fingerprint = ?"
+
     @discardableResult
-    package func restoreFromRecord(_ ids: [String], pinned: Set<String> = []) throws -> [String] {
-        guard !ids.isEmpty else { return [] }
-        let now = Date().timeIntervalSince1970
+    package func restoreFromRecord(_ removed: [Removal]) throws -> [String] {
+        guard !removed.isEmpty else { return [] }
         return try db.write { db in
+            let now = Date().timeIntervalSince1970
             let update = try db.makeStatement(sql: """
-                UPDATE clip SET deletedAt = NULL, lastCopiedAt = ?, pinned = ?
-                WHERE id = ? AND deletedAt IS NOT NULL
+                UPDATE clip SET deletedAt = NULL, lastCopiedAt = ?, pinned = ? WHERE \(Self.sameRecord)
                 """)
             var restored = [String]()
-            for id in ids {
-                try update.execute(arguments: [now, pinned.contains(id) ? 1 : 0, id])
-                if db.changesCount > 0 { restored.append(id) }
+            for item in removed {
+                try update.execute(arguments: [now, item.pinned ? 1 : 0, item.id, item.deletedAt,
+                                                item.copyCount, item.fingerprint])
+                if db.changesCount == 1 { restored.append(item.id) }
             }
             return restored
         }
     }
 
-    /// 放出：从记录回到活跃区（清空删除标记，刷新时间）。
-    package func promoteFromRecord(_ clipId: String) throws {
-        try db.write { db in
-            try db.execute(sql: "UPDATE clip SET deletedAt = NULL, lastCopiedAt = ? WHERE id = ?",
-                           arguments: [Date().timeIntervalSince1970, clipId])
+    package func promoteFromRecord(_ row: ClipRow) throws -> Bool {
+        guard let stamp = row.deletedAt else { return false }
+        let item = Removal(id: row.id, deletedAt: stamp, copyCount: row.copyCount,
+                           fingerprint: row.fingerprint, pinned: false)
+        return try !restoreFromRecord([item]).isEmpty
+    }
+
+    private static func matchesRecord(_ db: Database, _ row: ClipRow) throws -> Bool {
+        guard let stamp = row.deletedAt else { return false }
+        return try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM clip WHERE \(sameRecord))",
+                                 arguments: [row.id, stamp, row.copyCount, row.fingerprint]) == true
+    }
+
+    package func deleteRecord(_ row: ClipRow) throws -> Bool {
+        let deleted = try db.write { db in
+            guard try Self.matchesRecord(db, row) else { return false }
+            try Self.evict(db, id: row.id)
+            return true
         }
+        if deleted { discardThumbnails([row.id]) }
+        return deleted
     }
 
     package func setPinned(_ clipId: String, _ pinned: Bool) throws {
@@ -298,14 +336,23 @@ package final class Store {
         try db.write { db in try db.execute(sql: "UPDATE clip SET deletedAt = ? WHERE pinned = 0 AND deletedAt IS NULL", arguments: [Date().timeIntervalSince1970]) }
     }
 
-    package func clearRecords() throws {
-        try db.write { db in
+    @discardableResult
+    package func clearRecords(ifUnchanged rows: [ClipRow]? = nil) throws -> Bool {
+        let cleared = try db.write { db in
+            if let rows {
+                guard try Self.recordCount(db) == rows.count,
+                      Set(rows.map(\.id)).count == rows.count,
+                      try rows.allSatisfy({ try Self.matchesRecord(db, $0) }) else { return false }
+            }
             try db.execute(sql: "DELETE FROM kv WHERE key = 'contentHash.v1'")
             try db.execute(sql: "DELETE FROM asset WHERE clipId IN (SELECT id FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0)")
             try db.execute(sql: "DELETE FROM clip WHERE deletedAt IS NOT NULL AND pinned = 0")
+            return true
         }
+        guard cleared else { return false }
         // 仅在用户主动清理时回收空页，避免普通采集触发整库重写。
         try reclaimStorage()
+        return true
     }
 
     private func reclaimStorage() throws {
