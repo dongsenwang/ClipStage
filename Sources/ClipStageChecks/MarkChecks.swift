@@ -160,10 +160,34 @@ import GRDB
     guard let detached = try reopened.activeClips(limit: 20).first(where: { $0.id == created.id }),
           let originalThumbnail = detached.thumbPath else { throw CocoaError(.fileReadUnknown) }
     let detachedAssets = try reopened.assets(for: detached.id)
+    try reopened.thumbnail(Data([1, 2, 3]), id: detached.id)
+    try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 3)
+    guard let cached = try reopened.marks().first(where: { $0.fingerprint == detached.fingerprint }),
+          let cachedPath = cached.thumbPath else { throw CocoaError(.fileReadUnknown) }
+    let rebuilt = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: cachedPath)))
+    check(rebuilt?.pixelsWide == 512 && rebuilt?.pixelsHigh == 256, "悬浮保存不沿用损坏的历史缩略图")
+    try reopened.removeMarks(ids: [cached.id])
+    try FileManager.default.removeItem(atPath: originalThumbnail)
+    try reopened.addMark(for: detached.id, limit: 3)
+    guard let fromHistory = try reopened.marks().first(where: { $0.fingerprint == detached.fingerprint }) else {
+        throw CocoaError(.fileReadUnknown)
+    }
+    let historyThumbnail = try fromHistory.thumbPath.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+    check(historyThumbnail.flatMap { NSBitmapImageRep(data: $0) }?.pixelsWide == 512,
+          "从历史延迟标记时也能从完整原图恢复缺失缩略图")
+    try reopened.removeMarks(ids: [fromHistory.id])
+    try reopened.thumbnail(Data([1, 2, 3]), id: detached.id)
     try reopened.hardDelete(detached.id)
     try reopened.removeOrphans()
     check(!FileManager.default.fileExists(atPath: originalThumbnail),
           "延迟保存夹具的原历史缩略图已回收")
+    do {
+        try reopened.addMark(snapshot: detached, assets: [("public.png", Data())], limit: 3)
+        check(false, "空图片不能创建不可用的悬浮标记")
+        try reopened.removeMarks(for: [detached])
+    } catch let error as CocoaError where error.code == .fileReadCorruptFile {
+        check(try reopened.markCount() == 2, "空图片不能创建不可用的悬浮标记")
+    }
     check(try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 2) == .full,
           "悬浮快照在历史删除后仍遵守标记数量上限")
     check(try reopened.addMark(snapshot: detached, assets: detachedAssets, limit: 3) == .added

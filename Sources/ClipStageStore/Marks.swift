@@ -86,7 +86,7 @@ extension Store {
             if try Self.hasMark(db, row) { return .alreadyMarked }
             guard !assets.isEmpty else { throw CocoaError(.fileReadUnknown) }
             try validateSize(assets)
-            return try persistMark(db, id: markID, row: row, assets: assets, limit: limit, detached: true)
+            return try persistMark(db, id: markID, row: row, assets: assets, limit: limit)
         }
     }
 
@@ -101,12 +101,17 @@ extension Store {
     }
 
     private func persistMark(_ db: Database, id: String, row: ClipRow,
-                             assets: [(String, Data)], limit: Int, detached: Bool = false) throws -> MarkResult {
+                             assets: [(String, Data)], limit: Int) throws -> MarkResult {
         guard try Self.markCount(db) < limit else { return .full }
         try checkMarkCapacity(db, addedBytes: assets.reduce(0) { $0 + $1.1.count })
         let thumbnail: Data?
-        if detached {
-            thumbnail = (try? thumbnailData(row)) ?? Self.snapshotThumbnail(kind: row.kind, assets: assets)
+        if row.kind == "image" {
+            let image = try StoredImage(assets: assets)
+            if let cached = try? thumbnailData(row), StoredImage.pngSource(cached) != nil {
+                thumbnail = cached
+            } else {
+                thumbnail = Self.snapshotThumbnail(image.source)
+            }
         } else {
             thumbnail = try thumbnailData(row)
         }
@@ -134,24 +139,17 @@ extension Store {
         return try Data(contentsOf: URL(fileURLWithPath: path))
     }
 
-    private static func snapshotThumbnail(kind: String, assets: [(String, Data)]) -> Data? {
-        guard kind == "image" else { return nil }
-        for (type, data) in assets {
-            let format = type.split(separator: ":").last
-            guard format == "public.png" || format == "public.tiff",
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 512,
-                  ] as CFDictionary) else { continue }
-            let png = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)
-            else { return nil }
-            CGImageDestinationAddImage(destination, thumbnail, nil)
-            if CGImageDestinationFinalize(destination) { return png as Data }
-        }
-        return nil
+    private static func snapshotThumbnail(_ source: CGImageSource) -> Data? {
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 512,
+        ] as CFDictionary) else { return nil }
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, thumbnail, nil)
+        return CGImageDestinationFinalize(destination) ? png as Data : nil
     }
 
     private func insertMark(_ db: Database, id: String, snapshot: RemovedMark) throws {

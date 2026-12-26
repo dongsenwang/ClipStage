@@ -1,15 +1,15 @@
 import AppKit
 import ClipStageKit
+import ClipStageStore
 import UniformTypeIdentifiers
 
 @MainActor enum PNGFileSave {
   typealias Handler = (Data, NSWindow) throws -> Void
 
   static func data(from assets: PasteboardWriter.Assets) throws -> Data {
-    if let png = assets.first(where: { $0.0.split(separator: ":").last == "public.png" })?.1,
-       !png.isEmpty { return png }
-    guard let tiff = assets.first(where: { $0.0.split(separator: ":").last == "public.tiff" })?.1,
-          let bitmap = NSBitmapImageRep(data: tiff),
+    let image = try StoredImage(assets: assets)
+    if image.isPNG { return image.data }
+    guard let bitmap = NSBitmapImageRep(data: image.data),
           let png = bitmap.representation(using: .png, properties: [:]) else {
       throw CocoaError(.fileReadCorruptFile)
     }
