@@ -618,7 +618,12 @@ private final class Handle: NSView {
     manager?.toast.show(L("已复制"), near: self)
   }
   func copyAll() {
-    guard let manager, PasteboardWriter.write(assets, to: manager.board) else { NSSound.beep(); return }
+    guard let manager else { NSSound.beep(); return }
+    if row.kind == "files", !MainPanel.markFilesAvailable(assets) {
+      manager.toast.show(L("原文件已移动或删除"), near: self)
+      return
+    }
+    guard PasteboardWriter.write(assets, to: manager.board) else { NSSound.beep(); return }
     manager.toast.show(L("已复制"), near: self)
   }
   @objc func opacity() {

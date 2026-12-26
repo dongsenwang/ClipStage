@@ -1611,6 +1611,28 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     print("PASS PDFKit original document, Quick Look item switch, missing file clears old preview")
+    // Restore the whole group, then lose a non-previewed file while the floating window is open.
+    let board = poller.board
+    try FileManager.default.copyItem(at: fixtures[0], to: fixtures[2])
+    guard let fileStage = viewers.show(fileRow) else { throw CocoaError(.fileReadUnknown) }
+    fileStage.copyAll()
+    guard board.pasteboardItems?.compactMap({ $0.string(forType: .fileURL) }) == fixtures.map(\.absoluteString),
+          board.types?.contains(PasteboardPoller.marker) == true
+    else { print("FAIL floating copy of valid files"); throw CocoaError(.fileReadUnknown) }
+    try FileManager.default.removeItem(at: fixtures[2])
+    guard PasteboardWriter.write([("public.utf8-plain-text", Data("keep clipboard".utf8))], to: board)
+    else { throw CocoaError(.fileWriteUnknown) }
+    let fileGeneration = board.changeCount
+    viewers.toast.dismiss()
+    fileStage.copyAll()
+    guard board.changeCount == fileGeneration, viewers.toast.isVisible
+    else { print("FAIL floating copy after a file disappeared"); throw CocoaError(.fileReadUnknown) }
+    fileStage.close()
+    viewers.toast.dismiss()
+    guard viewers.windows[0].performKeyEquivalent(with: fileCopyEvent), viewers.toast.isVisible,
+          board.changeCount == fileGeneration, board.string(forType: .string) == "keep clipboard"
+    else { print("FAIL viewer Cmd-C with missing file"); throw CocoaError(.fileReadUnknown) }
+    print("PASS floating and viewer file copy preserves valid groups and rejects missing members without writing")
     try render(viewers.windows[1], "text-viewer")
     let textStage = viewers.windows[1]
     textStage.copyPlainText()
