@@ -16,7 +16,7 @@ import os
   Logger(subsystem: "app.clipstage.mac", category: "app").error(
     "Operation failed: \(error.localizedDescription,privacy:.private)")
   let alert = NSAlert()
-  alert.messageText = L("操作失败")
+  alert.messageText = L(error is Store.RecordCleanupFailure ? "记录已清空，但回收存储空间失败" : "操作失败")
   alert.informativeText = error.localizedDescription
   alert.runModal()
 }

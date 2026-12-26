@@ -147,4 +147,19 @@ private func checkStaleRecords(in folder: URL) throws {
     check(try store.clearRecords(ifUnchanged: current) && store.recordCount() == 0
           && store.assets(for: old.id).isEmpty && store.assets(for: later.id).isEmpty,
           "刷新后确认清空可删除当前记录及资产")
+
+    // Force removeOrphans() to fail after the database transaction commits.
+    let blocked = folder.appendingPathComponent("blocked")
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+    let cleanup = try Store(databaseURL: blocked.appendingPathComponent("cleanup.sqlite"))
+    let item = try plain.save(cleanup, source: nil)
+    try cleanup.demoteToRecord(item.id)
+    try Data([1]).write(to: blocked.appendingPathComponent("thumbs"))
+    var committed = false
+    do {
+        try cleanup.clearRecords(ifUnchanged: cleanup.recordClips())
+    } catch is Store.RecordCleanupFailure { committed = true }
+      catch { committed = false }
+    check(try committed && cleanup.recordCount() == 0 && cleanup.assets(for: item.id).isEmpty,
+          "清空后回收空间失败可与删除失败区分，已提交的删除仍然有效")
 }

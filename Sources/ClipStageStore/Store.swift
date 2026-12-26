@@ -276,8 +276,8 @@ package final class Store {
             var moved = [Removal]()
             for id in ids {
                 guard let row = try Row.fetchOne(lookup, arguments: [id]) else { continue }
-                let removal = Removal(id: id, deletedAt: now, copyCount: row["copyCount"],
-                                      fingerprint: row["fingerprint"], pinned: row["pinned"])
+                let removal = try Removal(id: id, deletedAt: now, copyCount: row.decode(forColumn: "copyCount"),
+                                          fingerprint: row.decode(forColumn: "fingerprint"), pinned: row.decode(forColumn: "pinned"))
                 try update.execute(arguments: [now, id])
                 if db.changesCount == 1 { moved.append(removal) }
             }
@@ -336,6 +336,11 @@ package final class Store {
         try db.write { db in try db.execute(sql: "UPDATE clip SET deletedAt = ? WHERE pinned = 0 AND deletedAt IS NULL", arguments: [Date().timeIntervalSince1970]) }
     }
 
+    package struct RecordCleanupFailure: LocalizedError {
+        let underlying: Error
+        package var errorDescription: String? { underlying.localizedDescription }
+    }
+
     @discardableResult
     package func clearRecords(ifUnchanged rows: [ClipRow]? = nil) throws -> Bool {
         let cleared = try db.write { db in
@@ -351,7 +356,8 @@ package final class Store {
         }
         guard cleared else { return false }
         // 仅在用户主动清理时回收空页，避免普通采集触发整库重写。
-        try reclaimStorage()
+        do { try reclaimStorage() }
+        catch { throw RecordCleanupFailure(underlying: error) }
         return true
     }
 

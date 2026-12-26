@@ -1,5 +1,6 @@
 // Destructive record operations are separate from reversible history deletion.
 import AppKit
+import ClipStageStore
 
 extension MainPanel {
   func showRecords() {
@@ -33,7 +34,10 @@ extension MainPanel {
         update()
         if !changed { message.stringValue = L("记录已变动，请重新选择") }
         else if restored { message.stringValue = L("记录已恢复") }
-      } catch { report(error) }
+      } catch {
+        if error is Store.RecordCleanupFailure { reload(); update() }
+        report(error)
+      }
     }
     update()
     let bar = stack([

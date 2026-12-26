@@ -150,6 +150,7 @@
 "暂无记录" = "No records";
 "从记录删除后无法恢复" = "Deleting a record is permanent";
 "记录已变动，请重新选择" = "Records changed. Please select again.";
+"记录已清空，但回收存储空间失败" = "Records cleared, but space reclamation failed.";
 "记录已恢复" = "Restored";
 "取消置顶" = "Unpin";
 "轻量常驻 · 后台仅采集纯文本" = "Lightweight mode · Save plain text only";

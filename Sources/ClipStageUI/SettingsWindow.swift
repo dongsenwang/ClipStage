@@ -507,7 +507,10 @@ import ClipStageStore
                 }
                 changed()
                 refresh()
-              } catch { report(error) }
+              } catch {
+                if error is Store.RecordCleanupFailure { changed(); refresh() }
+                report(error)
+              }
             })
         }
       } catch { report(error) }
