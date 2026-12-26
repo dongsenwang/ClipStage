@@ -149,25 +149,57 @@ private final class Handle: NSView {
     guard !images.isEmpty, let keys = try? store.markedKeys() else { return }
     for window in images { window.refreshBookmark(keys) }
   }
+  private func verifyPNGRepresentations(_ png: Data) throws {
+    guard let bitmap = NSBitmapImageRep(data: png), let tiff = bitmap.tiffRepresentation else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    let truncated = Data(png.dropLast(12))
+    let invalid: [PasteboardWriter.Assets] = [
+      [], [("public.png", Data())], [("public.png", Data([1, 2, 3]))], [("public.png", truncated)],
+      [("public.png", tiff)], [("2:public.png", truncated), ("3:public.tiff", tiff)],
+    ]
+    for assets in invalid {
+      do {
+        _ = try PNGFileSave.data(from: assets)
+        print("FAIL unusable PNG accepted for deferred export")
+        throw CocoaError(.fileWriteUnknown)
+      } catch let error as CocoaError where error.code == .fileReadCorruptFile {}
+    }
+    let fallback = try PNGFileSave.data(from: [("2:public.png", truncated), ("2:public.tiff", tiff)])
+    guard try PNGFileSave.data(from: [("2:public.tiff", tiff), ("2:public.png", png)]) == png,
+          fallback.prefix(8) == Data([137, 80, 78, 71, 13, 10, 26, 10]),
+          let converted = NSBitmapImageRep(data: fallback), converted.pixelsWide == bitmap.pixelsWide,
+          converted.pixelsHigh == bitmap.pixelsHigh else { throw CocoaError(.fileReadCorruptFile) }
+    print("PASS deferred export rejects damaged PNG, keeps valid bytes and converts only same-item TIFF")
+  }
   package func verifyDeferredScreenshotSave(_ row: ClipRow, panel: MainPanel) throws {
     guard board.name != .general, let window = show(row) else { throw CocoaError(.fileWriteNoPermission) }
     guard window.allowsToolTipsWhenApplicationIsInactive,
           [window.imageBookmark, window.saveImageButton, window.moreButton, window.lockButton]
             .allSatisfy({ $0.toolTip?.contains(" · ") == true }) else { throw CocoaError(.fileReadUnknown) }
     print("PASS floating image tooltips remain enabled when inactive")
-    let png = try PNGFileSave.data(from: window.assets)
+    guard let png = window.assets.first(where: { $0.0 == "public.png" })?.1,
+          let original = NSBitmapImageRep(data: png) else { throw CocoaError(.fileReadCorruptFile) }
+    try verifyPNGRepresentations(png)
     let originalSaver = pngSave
     let originalPanelSaver = panel.pngSave
     defer { pngSave = originalSaver; panel.pngSave = originalPanelSaver; window.close() }
     var exported: Data?
-    pngSave = { data, _ in exported = data }
+    let destination = store.dbURL.deletingLastPathComponent().appendingPathComponent("deferred-check.png")
+    pngSave = { data, _ in
+      try data.write(to: destination, options: .atomic)
+      let bytes = try Data(contentsOf: destination)
+      guard let decoded = NSBitmapImageRep(data: bytes), decoded.pixelsWide == original.pixelsWide,
+            decoded.pixelsHigh == original.pixelsHigh else { throw CocoaError(.fileReadCorruptFile) }
+      exported = bytes
+    }
     panel.pngSave = pngSave
     let initialMarks = try store.markCount()
     panel.reload()
     guard let index = panel.list.rows.firstIndex(where: { $0.id == row.id }) else { throw CocoaError(.fileReadUnknown) }
     panel.list.select(index)
     panel.saveSelectedPNG()
-    guard exported == png else { throw CocoaError(.fileReadUnknown) }
+    guard exported == png, try store.markCount() == initialMarks else { throw CocoaError(.fileReadUnknown) }
     panel.toggleMark()
     guard try store.markCount() == initialMarks + 1 else { throw CocoaError(.fileReadUnknown) }
 
@@ -201,6 +233,7 @@ private final class Handle: NSView {
     exported = nil
     window.saveImagePNG()
     guard exported == png else { throw CocoaError(.fileReadUnknown) }
+    print("PASS History, Marks and floating PNG callbacks round-trip original bytes and dimensions on temporary disk")
     guard let savedViewer = show(recreated, viewer: true),
           savedViewer.scroll.documentView is NSImageView else { throw CocoaError(.fileReadUnknown) }
     savedViewer.copyAll()
