@@ -114,6 +114,9 @@ package final class Store {
                 )
                 """)
         }
+        m.registerMigration("v7-ambiguous-content") { db in
+            try invalidateAmbiguousHashes(db)
+        }
         return m
     }()
 
