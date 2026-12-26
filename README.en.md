@@ -8,16 +8,16 @@ Left-click the menu-bar icon to open the main panel; right-click for quick actio
 
 ## Download and Install
 
-The [v0.2.8 release (build 17)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.8) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.8/ClipStage-0.2.8-build17-arm64.dmg) for macOS 14 or later.
+The [v0.2.9 release (build 18)](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.9) includes an [Apple silicon DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.9/ClipStage-0.2.9-build18-arm64.dmg) for macOS 14 or later.
 
 1. Open the downloaded DMG and drag `ClipStage.app` onto the **Applications** shortcut. When upgrading, quit the running copy from the menu bar first.
 2. Open ClipStage from **Applications** in Finder. Click the ClipStage menu-bar icon or press `⌥⌘V` to open the main panel.
 3. The release is signed with the local development certificate `ClipStage Local Dev` and has not been notarized by Apple. If macOS warns that it cannot verify the developer, verify the download source and SHA-256 below, then find ClipStage in **System Settings → Privacy & Security**, select **Open Anyway**, and confirm. On older macOS versions that offer it, you can Control-click the application in Finder and choose **Open**. On macOS 15 Sequoia and later, use **Privacy & Security**. Ad-hoc signed builds you compile locally can show a similar notice. [Apple Support](https://support.apple.com/en-us/102445) · [Sequoia change notes](https://developer.apple.com/news/?id=saqachfa)
 
-DMG SHA-256 for build 17
+DMG SHA-256 for build 18
 
 ```text
-fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
+7612c41ab577f78dbdaf996845f67152e67d7d82c1c7a00007849de47035bb0a
 ```
 
 ## Screenshots
@@ -30,7 +30,13 @@ fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
 
 ## Core Features
 
-### Smart Actions and Screenshot Saving (0.2.8 build 17)
+### Fixes in 0.2.9
+
+- When you **restore a bookmark** with `⌘Z`, ClipStage uses content hashes computed since removal to avoid bookmarking the same text twice across plain text and HTML. If an asset or entry exceeds the current size limit, the whole batch rolls back. Adjust the limits and try again.
+- **JSON formatting** preserves large exponents such as `1e500` exactly as written. Before copying or saving, ClipStage checks the formatted UTF-8 size and stops with a message if it exceeds 50 MiB.
+- **Bookmarking an image** from History or a floating window rebuilds missing or damaged thumbnails from the original image. Export checks the PNG format and end marker. If the PNG is unusable, only a TIFF from the same clipboard item can replace it.
+
+### Smart Actions and Screenshot Saving
 
 Select text in a text, plain-text file (including JavaScript and TypeScript sources), or PDF preview and press ⌘C to copy it to History.
 

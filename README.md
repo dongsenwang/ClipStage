@@ -8,16 +8,16 @@
 
 ## 下载与安装
 
-[v0.2.8（构建 17）发布页](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.8)提供 [Apple 芯片版 DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.8/ClipStage-0.2.8-build17-arm64.dmg)，需要 macOS 14 或更高版本。
+[v0.2.9（构建 18）发布页](https://github.com/dongsenwang/ClipStage/releases/tag/v0.2.9)提供 [Apple 芯片版 DMG](https://github.com/dongsenwang/ClipStage/releases/download/v0.2.9/ClipStage-0.2.9-build18-arm64.dmg)，需要 macOS 14 或更高版本。
 
 1. 下载并打开 DMG，把 `ClipStage.app` 拖到镜像中的「应用程序」快捷方式。升级时先从菜单栏退出旧版 ClipStage。
 2. 从 Finder 的「应用程序」打开 ClipStage。打开后在菜单栏点 ClipStage 图标，或按 `⌥⌘V` 打开主面板。
 3. 发布包使用 `ClipStage Local Dev` 本地开发证书签名，未通过 Apple 公证。若 macOS 提示无法验证开发者，核对来源和下方 SHA-256 后，可在「系统设置 → 隐私与安全性」找到 ClipStage，选择「仍要打开」并确认。在仍提供该入口的较旧 macOS 上，也可尝试在 Finder 中按住 Control 点按应用，再选择「打开」。从 macOS 15 Sequoia 起，使用「隐私与安全性」步骤。自行构建时采用 ad-hoc 签名的包也可能遇到这类提示。 [Apple 支持](https://support.apple.com/en-us/102445) · [Sequoia 变更说明](https://developer.apple.com/news/?id=saqachfa)
 
-构建 17 的 DMG SHA-256
+构建 18 的 DMG SHA-256
 
 ```text
-fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
+7612c41ab577f78dbdaf996845f67152e67d7d82c1c7a00007849de47035bb0a
 ```
 
 ## 界面预览
@@ -30,7 +30,13 @@ fe83e0a190eb296102b7af699e6cd3b472509d32a82612f646d512766cb0bdd3
 
 ## 核心特性
 
-### 智能动作与截图保存（0.2.8 构建 17）
+### 0.2.9 修复内容
+
+- 按 `⌘Z` **恢复标记**时，ClipStage 会使用取消标记后补算的内容哈希，避免重复收藏同一内容的纯文本和 HTML 版本。若单个资产或整条记录超过当前大小上限，整批恢复会回滚，调整设置后可重试。
+- **格式化 JSON** 时会保留 `1e500` 等大指数数字的原始写法。复制或另存前先计算格式化后的 UTF-8 大小，超过 50 MiB 时会提示并停止。
+- 从历史或浮窗**标记图片**时，会用原图重建缺失或损坏的缩略图。导出时会检查 PNG 格式和文件结束块。若 PNG 不可用，只尝试同一剪贴板项目的 TIFF。
+
+### 智能动作与截图保存
 
 在文本、纯文本文件（含 JavaScript 和 TypeScript 源码）和 PDF 预览中选中文字，按 ⌘C 可复制选区并进入历史。
 

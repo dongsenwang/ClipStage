@@ -2,6 +2,14 @@
 
 All notable changes to ClipStage will be documented in this file.
 
+## [0.2.9] - 2026-12-26
+
+Build 18.
+
+- Undoing an unmark now uses content hashes calculated since removal to avoid duplicate bookmarks across formats. If an asset or entry exceeds the current size limit, the entire undo rolls back and can be retried.
+- JSON formatting preserves large exponents such as `1e500`. Copy and save now check the formatted UTF-8 size before allocating the output and stop if it exceeds 50 MiB.
+- Bookmarking an image from History or a floating window rebuilds missing or damaged thumbnails. PNG export checks the image type and end marker and can fall back to TIFF from the same clipboard item.
+
 ## [0.2.8] - 2026-12-19
 
 Build 17.
