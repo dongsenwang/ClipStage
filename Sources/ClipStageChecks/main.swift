@@ -27,7 +27,13 @@ do {
     check(pretty.contains("\n  \"key\": [") && pretty.contains("9007199254740993") &&
           pretty.contains(#""quoted": "\n""#) && pretty.contains(#""empty": []"#), "JSON 缩进保留数值、转义与空数组")
     check(try SmartTextAction.formatJSON.apply(to: "[1,2]") == "[\n  1,\n  2\n]", "JSON 根数组格式化")
-    for invalid in ["{", "true", "[1,]", #"{"key":1,}"#] {
+    let repeated = #"{"x":"},\"[,\\","x":"\u7231","z":[{},[]]}"#
+    let formatted = try SmartTextAction.formatJSON.apply(to: repeated)
+    let secondPass = try SmartTextAction.formatJSON.apply(to: formatted)
+    check(formatted.contains(#""x": "},\"[,\\","#) && formatted.contains(#""x": "\u7231""#)
+          && secondPass == formatted, "JSON 重复键、转义和空容器二次格式化不变")
+    for invalid in ["{", "true", "[1,]", #"{"key":1,}"#, "[1e500,]", "[01e500]", "[1e+]", "[1e500 2]",
+                    #"{"n":1e500,"s":"\q"}"#] {
         do {
             _ = try SmartTextAction.formatJSON.apply(to: invalid)
             check(false, "非法 JSON 应被拒绝")
@@ -35,6 +41,18 @@ do {
             check(true, "拒绝非法 JSON 或根标量")
         }
     }
+    do {
+        let number = try SmartTextAction.formatJSON.apply(to: #"[-1.23e+500,{"n":1E999,"s":"1e500"}]"#)
+        check(number == "[\n  -1.23e+500,\n  {\n    \"n\": 1E999,\n    \"s\": \"1e500\"\n  }\n]",
+              "JSON 数字超出浮点范围仍保留原始写法")
+    } catch { check(false, "JSON 数字超出浮点范围仍保留原始写法") }
+    // About 205 KiB compact, over 50 MiB when indented.
+    let expanded = String(repeating: "[", count: 256) + String(repeating: "0,", count: 104_000)
+        + "0" + String(repeating: "]", count: 256)
+    do {
+        _ = try SmartTextAction.formatJSON.apply(to: expanded)
+        check(false, "拒绝缩进膨胀过大的 JSON")
+    } catch SmartTextAction.Failure.formattedJSONTooLarge { check(true, "拒绝缩进膨胀过大的 JSON") }
 } catch { check(false, "智能动作异常 \(error)") }
 
 let enabled: Set<String> = ["public.utf8-plain-text", "public.png", "public.file-url", "public.rtf"]

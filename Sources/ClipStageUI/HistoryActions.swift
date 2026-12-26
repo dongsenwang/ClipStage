@@ -52,6 +52,8 @@ extension MainPanel: NSMenuDelegate {
     do { try runSmartAction(choice.action, copy: choice.copy) }
     catch SmartTextAction.Failure.invalidJSONContainer {
       toast.show(L("请输入有效的 JSON 对象或数组"), near: self)
+    } catch SmartTextAction.Failure.formattedJSONTooLarge {
+      toast.show(L("格式化结果超过 50 MiB，请缩小 JSON 后重试"), near: self)
     } catch is StorageRejection {
       toast.show(L("存储空间不足或条目过大，请先取消旧标记或调整存储设置"), near: self)
     } catch { report(error) }

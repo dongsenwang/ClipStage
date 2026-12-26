@@ -686,37 +686,54 @@ extension MainPanel {
       (.uppercase, "Abc", "ABC"),
       (.lowercase, "Abc", "abc"),
     ]
-    for (action, raw, expected) in samples {
-      let original = try ClipPayload(kind: "text", text: raw, assets: [(type, Data(raw.utf8))]).save(store, source: nil)
-      reload()
-      guard let sourceIndex = list.rows.firstIndex(where: { $0.id == original.id }) else { throw CocoaError(.fileReadUnknown) }
-      list.select(sourceIndex)
-      let before = try store.activeClips(limit: 20).count
-      guard let menu = list.table.menu else { throw CocoaError(.fileReadUnknown) }
-      menuNeedsUpdate(menu)
-      guard let entry = menu.items.first(where: { $0.identifier?.rawValue == "history.smartActions" }),
-            !entry.isHidden, let submenu = entry.submenu,
-            let index = SmartTextAction.allCases.firstIndex(of: action),
-            let selector = submenu.items[index + 1].action,
-            NSApp.sendAction(selector, to: submenu.items[index + 1].target, from: submenu.items[index + 1])
+    guard let menu = list.table.menu,
+          let entry = menu.items.first(where: { $0.identifier?.rawValue == "history.smartActions" }),
+          let items = entry.submenu?.items.filter({ $0.action != nil }),
+          items.count == SmartTextAction.allCases.count * 2 else { throw CocoaError(.fileReadUnknown) }
+    func invoke(_ item: NSMenuItem) throws {
+      guard let selector = item.action, NSApp.sendAction(selector, to: item.target, from: item)
       else { throw CocoaError(.fileReadUnknown) }
-      guard board.string(forType: .string) == expected, board.types?.contains(PasteboardPoller.marker) == true,
-            try store.activeClips(limit: 20).count == before else { throw CocoaError(.fileReadUnknown) }
-      let generation = board.changeCount
-      try runSmartAction(action, copy: false)
-      let rows = try store.activeClips(limit: 20)
-      guard rows.contains(original), rows.count == before + 1,
-            rows.contains(where: { $0.id != original.id && $0.text == expected }),
-            board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
     }
-    let source = try ClipPayload(kind: "text", text: "Abc", assets: [(type, Data("Abc".utf8))]).save(store, source: nil)
-    try store.addMark(for: source.id, limit: 10)
-    lanes.selectedSegment = 1
-    switchLane()
-    try runSmartAction(.uppercase, copy: true)
-    guard board.string(forType: .string) == "ABC", try store.marks().first?.text == "Abc" else {
-      throw CocoaError(.fileReadUnknown)
+    for lane in [0, 1] {
+      for (action, raw, expected) in samples {
+        try store.reset()
+        let bytes = Data(raw.utf8)
+        let original = try ClipPayload(kind: "text", text: raw, assets: [(type, bytes)]).save(store, source: nil)
+        if lane == 1 {
+          try store.addMark(for: original.id, limit: 10)
+          try store.hardDelete(original.id)
+        }
+        lanes.selectedSegment = lane
+        switchLane()
+        menuNeedsUpdate(menu)
+        let marks = try store.marks()
+        let before = try store.activeClips(limit: 20)
+        guard !entry.isHidden, let source = current, source.text == raw,
+              let index = SmartTextAction.allCases.firstIndex(of: action) else { throw CocoaError(.fileReadUnknown) }
+        try invoke(items[index])
+        guard board.string(forType: .string) == expected, board.types?.contains(PasteboardPoller.marker) == true,
+              try store.activeClips(limit: 20) == before else { throw CocoaError(.fileReadUnknown) }
+        let generation = board.changeCount
+        try invoke(items[index + SmartTextAction.allCases.count])
+        let rows = try store.activeClips(limit: 20)
+        guard rows.count == before.count + 1, rows.first?.text == expected, Array(rows.dropFirst()) == before,
+              try store.marks() == marks, try store.assets(for: source.id).first?.1 == bytes,
+              board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
+      }
     }
+    // Invalid JSON must leave both destinations and the selected snapshot untouched.
+    let generation = board.changeCount
+    let before = try store.activeClips(limit: 20)
+    let marks = try store.marks()
+    for copy in [true, false] {
+      do {
+        try runSmartAction(.formatJSON, copy: copy)
+        throw CocoaError(.fileReadUnknown)
+      } catch SmartTextAction.Failure.invalidJSONContainer {}
+    }
+    guard board.changeCount == generation, try store.activeClips(limit: 20) == before,
+          try store.marks() == marks else { throw CocoaError(.fileReadUnknown) }
+    print("PASS Invalid JSON leaves clipboard, history and detached mark unchanged")
     lanes.selectedSegment = 0
     try store.reset()
     switchLane()
