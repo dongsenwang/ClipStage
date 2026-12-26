@@ -1376,9 +1376,22 @@ extension MainPanel {
       if let sheet = attachedSheet {
         try render(sheet, "records")
         let buttons = sheet.contentView?.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
-        guard let done = buttons?.compactMap({ $0 as? Button }).first(where: {
-          $0.accessibilityIdentifier() == "action.完成"
-        }) else { throw CocoaError(.fileReadUnknown) }
+        let actions = buttons?.compactMap { $0 as? Button }
+        guard let done = actions?.first(where: { $0.accessibilityIdentifier() == "action.完成" }),
+              let restore = actions?.first(where: { $0.accessibilityIdentifier() == "action.放出" }),
+              let history = sheet.contentView?.subviews.compactMap({ $0 as? HistoryListView }).first,
+              let index = history.rows.firstIndex(where: { $0.id == last.id })
+        else { throw CocoaError(.fileReadUnknown) }
+        history.select(index)
+        guard let copied = try store.repeatExact(last.fingerprint) else { throw CocoaError(.fileReadUnknown) }
+        restore.performClick(nil)
+        guard !history.rows.contains(where: { $0.id == last.id }),
+              rows.first(where: { $0.id == last.id }) == copied,
+              sheet.contentView?.subviews.compactMap({ $0 as? NSTextField }).contains(where: {
+                $0.stringValue == L("记录已变动，请重新选择")
+              }) == true else { throw CocoaError(.fileReadUnknown) }
+        print("PASS stale record action refreshes the sheet without claiming a restore")
+        try store.demoteToRecord(last.id)
         done.performClick(nil)
         try waitForDesignState("records sheet completion") { attachedSheet == nil }
       }

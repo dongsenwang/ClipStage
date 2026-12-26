@@ -432,8 +432,8 @@ import ScreenCaptureKit
         try key(35, .command)
         guard try store.activeClips(limit: 20).first?.pinned == true else { throw CocoaError(.fileReadUnknown) }
         try key(51, .command)
-        guard try store.recordCount() == 1 else { throw CocoaError(.fileReadUnknown) }
-        try store.promoteFromRecord(row.id)
+        guard try store.recordCount() == 1, let record = try store.recordClips().first,
+              record.id == row.id, try store.promoteFromRecord(record) else { throw CocoaError(.fileReadUnknown) }
         panel.reload()
         try key(36, .option)
         guard !panel.isVisible, stages.count == 1 else { throw CocoaError(.fileReadUnknown) }

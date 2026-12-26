@@ -1,5 +1,6 @@
 // Destructive record operations are separate from reversible history deletion.
 import AppKit
+import ClipStageStore
 
 extension MainPanel {
   func showRecords() {
@@ -25,26 +26,33 @@ extension MainPanel {
         message.stringValue = L(history.rows.isEmpty ? "暂无记录" : "从记录删除后无法恢复")
       } catch { report(error) }
     }
+    func apply(_ operation: () throws -> Bool, restored: Bool = false) {
+      do {
+        let changed = try operation()
+        if changed { maintain() }
+        reload()
+        update()
+        if !changed { message.stringValue = L("记录已变动，请重新选择") }
+        else if restored { message.stringValue = L("记录已恢复") }
+      } catch {
+        if error is Store.RecordCleanupFailure { reload(); update() }
+        report(error)
+      }
+    }
     update()
     let bar = stack([
       Button("放出") { [self] in
-        if let id = history.selected?.id {
-          mutate { try store.promoteFromRecord(id) }
-          update()
-          message.stringValue = L("记录已恢复")
-        }
+        guard let row = history.selected else { return }
+        apply({ try store.promoteFromRecord(row) }, restored: true)
       },
       Button("彻底删除") { [self] in
-        if let id = history.selected?.id, confirm(L("彻底删除？")) {
-          mutate { try store.hardDelete(id) }
-          update()
-        }
+        guard let row = history.selected, confirm(L("彻底删除？")) else { return }
+        apply { try store.deleteRecord(row) }
       },
       Button("清空记录") { [self] in
-        if confirm(L("清空记录？")) {
-          mutate { try store.clearRecords() }
-          update()
-        }
+        let displayed = history.rows
+        guard confirm(L("清空记录？")) else { return }
+        apply { try store.clearRecords(ifUnchanged: displayed) }
       }, flexibleGap(),
       Button("完成") { [weak sheet] in if let sheet { sheet.sheetParent?.endSheet(sheet, returnCode: .OK) } },
     ])

@@ -124,7 +124,8 @@ func checkDatabase() throws {
     try store.setPinned(duplicate.id, false)
     try store.demoteToRecord(duplicate.id)
     check(try counts(19, 6), "下放到记录层")
-    try store.promoteFromRecord(duplicate.id)
+    guard let record = try store.recordClips().first(where: { $0.id == duplicate.id }),
+          try store.promoteFromRecord(record) else { return check(false, "按记录快照放出") }
     check(try counts(20, 5), "从记录层放出")
     let victim = try store.recordClips()[0].id
     try store.thumbnail(Data([1]), id: victim)
