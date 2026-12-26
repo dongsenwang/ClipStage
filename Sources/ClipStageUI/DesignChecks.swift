@@ -655,10 +655,30 @@ extension MainPanel {
           let missing = list.rows.firstIndex(where: { $0.kind == "files" }) else { throw CocoaError(.fileReadUnknown) }
     list.select(missing)
     guard workspace.info.stringValue == L("原文件已移动或删除") else { throw CocoaError(.fileReadUnknown) }
-    let generation = poller.board.changeCount
+    let board = poller.board
+    guard PasteboardWriter.write([(type, Data("before browsing marks".utf8))], to: board)
+    else { throw CocoaError(.fileWriteUnknown) }
+    let generation = board.changeCount
     copyOnly()
     paste()
-    guard poller.board.changeCount == generation, isVisible else { throw CocoaError(.fileReadUnknown) }
+    guard board.changeCount == generation, isVisible else { throw CocoaError(.fileReadUnknown) }
+    toggleMini()
+    guard let compact = mini, board.changeCount == generation
+    else { print("FAIL mini entry copied a missing marked file"); throw CocoaError(.fileReadUnknown) }
+    compact.pasteButton.run()
+    guard isVisible, board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
+    compact.step(missing == 0 ? 1 : -1)
+    guard current?.kind == "text", let markedText = current?.text else { throw CocoaError(.fileReadUnknown) }
+    toggleMini()
+    toggleMini()
+    guard let reopened = mini, board.changeCount == generation, board.string(forType: .string) == "before browsing marks"
+    else { print("FAIL mini navigation or re-entry copied a mark"); throw CocoaError(.fileReadUnknown) }
+    reopened.pasteButton.run()
+    guard !isVisible, board.string(forType: .string) == markedText,
+          board.types?.contains(PasteboardPoller.marker) == false
+    else { print("FAIL explicit mini mark paste"); throw CocoaError(.fileReadUnknown) }
+    toggle()
+    print("PASS mini Marks browsing, missing-file rejection and explicit single-item paste")
 
     list.table.selectRowIndexes([0, 1], byExtendingSelection: false)
     var confirmations = 0
@@ -675,6 +695,50 @@ extension MainPanel {
     guard try store.markCount() == 10 else { throw CocoaError(.fileReadUnknown) }
     try store.reset()
     print("PASS mark bulk limit, missing file feedback, contextual menu, confirmation and one-step undo")
+  }
+
+  private func miniReturn(_ code: UInt16, _ flags: NSEvent.ModifierFlags, repeated: Bool = false) throws {
+    let key = code == 76 ? "\u{3}" : "\r"
+    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+      characters: key, charactersIgnoringModifiers: key, isARepeat: repeated, keyCode: code)
+    else { throw CocoaError(.fileReadUnknown) }
+    sendEvent(event)
+  }
+
+  private func verifyMiniPasteFormats() throws {
+    let board = poller.board
+    let text = "Mini rich text"
+    let rich = Data(#"{\rtf1\ansi\b Mini rich text}"#.utf8)
+    let row = try ClipPayload(kind: "rtf", text: text, assets: [
+      ("public.utf8-plain-text", Data(text.utf8)), ("public.rtf", rich),
+    ]).save(store, source: nil)
+    try store.addMark(for: row.id, limit: 10)
+    for lane in [0, 1] {
+      lanes.selectedSegment = lane
+      switchLane()
+      for flags: NSEvent.ModifierFlags in [[], .shift] {
+        guard current?.kind == "rtf" else { throw CocoaError(.fileReadUnknown) }
+        board.clearContents()
+        toggleMini()
+        guard board.data(forType: .rtf) == (lane == 0 ? rich : nil)
+        else { print("FAIL mini entry sync", lane); throw CocoaError(.fileReadUnknown) }
+        let generation = board.changeCount
+        let code: UInt16 = lane == 0 ? 36 : 76
+        try miniReturn(code, flags, repeated: true)
+        guard isVisible, board.changeCount == generation else { throw CocoaError(.fileReadUnknown) }
+        try miniReturn(code, flags)
+        guard !isVisible, board.changeCount != generation, board.string(forType: .string) == text,
+              board.data(forType: .rtf) == (flags.isEmpty ? rich : nil),
+              board.types?.contains(PasteboardPoller.marker) == (lane == 0)
+        else { print("FAIL mini rich/plain paste", lane, code, flags); throw CocoaError(.fileReadUnknown) }
+        toggle()
+      }
+    }
+    try store.reset()
+    lanes.selectedSegment = 0
+    switchLane()
+    print("PASS mini Return preserves RTF, Shift-Return strips formatting and repeated keys do nothing")
   }
 
   private func verifySmartActions() throws {
@@ -780,6 +844,7 @@ extension MainPanel {
     try verifyMarksLane(render)
     try verifyInlineBookmarks(render)
     try verifyMarkSafety()
+    try verifyMiniPasteFormats()
     try verifySmartActions()
     try render(self, "empty")
     poller.pausedByUser = true
@@ -879,6 +944,10 @@ extension MainPanel {
       throw CocoaError(.fileReadUnknown)
     }
     try render(self, "mini-image")
+    let imageGeneration = poller.board.changeCount
+    try miniReturn(36, .shift)
+    guard isVisible, mini === compact, poller.board.changeCount == imageGeneration
+    else { print("FAIL mini Shift-Return pasted an image"); throw CocoaError(.fileReadUnknown) }
     guard let photo = current else { throw CocoaError(.fileReadUnknown) }
     hoverDetail.present(photo)
     guard let photoDetail = hoverDetail.detail, photoDetail.isVisible,
